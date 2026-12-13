@@ -30,7 +30,8 @@ const ICON = {
 const prefs = JSON.parse(localStorage.getItem("shelf:prefs") || "{}");
 const state = {
   books: [],
-  series: prefs.series ?? "all",
+  // Selected series ids; empty means "All". Older prefs stored a single string.
+  series: new Set(Array.isArray(prefs.series) ? prefs.series : prefs.series && prefs.series !== "all" ? [prefs.series] : []),
   status: prefs.status ?? "all",
   sort: prefs.sort ?? "author",
   sortDir: prefs.sortDir === "desc" ? "desc" : "asc",
@@ -40,7 +41,8 @@ const state = {
   author: "",
 };
 const savePrefs = () => {
-  const { series, status, sort, sortDir, view, photos } = state;
+  const { status, sort, sortDir, view, photos } = state;
+  const series = [...state.series];
   localStorage.setItem("shelf:prefs", JSON.stringify({ series, status, sort, sortDir, view, photos }));
 };
 
@@ -223,7 +225,7 @@ function filtered() {
   const status = STATUSES.find(s => s.id === state.status);
   const list = state.books.filter(b =>
     (!state.author || b.author === state.author) &&
-    (state.series === "all" || b.series === state.series) &&
+    (!state.series.size || state.series.has(b.series)) &&
     (!status.test || status.test(b)) &&
     (!q || norm(`${b.title} ${b.author} ${b.year ?? ""}`).includes(q))
   );
@@ -254,7 +256,7 @@ function renderStats() {
     const o = inS.filter(b => b.owned).length;
     const p = inS.length ? (o / inS.length) * 100 : 0;
     return `
-      <button class="tile tile-series" data-series="${s.id}" aria-pressed="${state.series === s.id}" title="Show ${s.label}">
+      <button class="tile tile-series" data-series="${s.id}" aria-pressed="${state.series.has(s.id)}" title="Show ${s.label}">
         <div class="tile-row"><span class="tile-label"><span class="dot"></span>${s.label}</span><span class="tile-label">${Math.round(p)}%</span></div>
         <div class="tile-value">${o}<small>/ ${inS.length}</small></div>
         <div class="meter" style="--p:${p}%"><i></i></div>
@@ -286,7 +288,7 @@ function renderStats() {
 function renderControls() {
   const counts = Object.fromEntries(SERIES.map(s => [s.id, s.id === "all" ? state.books.length : state.books.filter(b => b.series === s.id).length]));
   $("#series-tabs").innerHTML = SERIES.map(s =>
-    `<button role="tab" data-series="${s.id}" aria-selected="${state.series === s.id}">${s.label}<span class="count">${counts[s.id]}</span></button>`
+    `<button role="tab" data-series="${s.id}" aria-selected="${s.id === "all" ? !state.series.size : state.series.has(s.id)}">${s.label}<span class="count">${counts[s.id]}</span></button>`
   ).join("");
   $("#status-chips").innerHTML = STATUSES.map(s =>
     `<button class="chip" data-status="${s.id}" aria-pressed="${state.status === s.id}">${s.label}</button>`
@@ -581,6 +583,15 @@ $("#books").addEventListener("keydown", onAuthorActivate, true);
 $("#detail").addEventListener("click", e => { if (e.target.closest("[data-author]")) onAuthorActivate(e); }, true);
 $("#author-filter").addEventListener("click", e => { if (e.target.closest("#clear-author")) setAuthor(""); });
 
+// Click toggles one series on/off; "All" clears the selection.
+function toggleSeries(id) {
+  if (id === "all") state.series.clear();
+  else if (state.series.has(id)) state.series.delete(id);
+  else state.series.add(id);
+  savePrefs();
+  render({ animate: true });
+}
+
 function setFilter(key, value) {
   if (state[key] === value) return;
   state[key] = value;
@@ -588,12 +599,12 @@ function setFilter(key, value) {
   render({ animate: true });
 }
 
-$("#series-tabs").addEventListener("click", e => { const b = e.target.closest("[data-series]"); if (b) setFilter("series", b.dataset.series); });
+$("#series-tabs").addEventListener("click", e => { const b = e.target.closest("[data-series]"); if (b) toggleSeries(b.dataset.series); });
 $("#status-chips").addEventListener("click", e => { const b = e.target.closest("[data-status]"); if (b) setFilter("status", b.dataset.status); });
 $("#stats").addEventListener("click", e => {
   const s = e.target.closest("[data-series]");
   const st = e.target.closest("[data-status]");
-  if (s) setFilter("series", state.series === s.dataset.series ? "all" : s.dataset.series);
+  if (s) toggleSeries(s.dataset.series);
   if (st) setFilter("status", state.status === st.dataset.status ? "all" : st.dataset.status);
   if (s || st) document.querySelector(".controls").scrollIntoView({ behavior: "smooth" });
 });
@@ -695,7 +706,7 @@ $("#theme-toggle").addEventListener("click", () => {
 // add book
 $("#add-btn").addEventListener("click", () => {
   $("#add-form").reset();
-  if (state.series !== "all") $("#add-form").series.value = state.series;
+  if (state.series.size === 1) $("#add-form").series.value = [...state.series][0];
   $("#add-dialog").showModal();
 });
 $("#add-form").addEventListener("submit", async e => {
