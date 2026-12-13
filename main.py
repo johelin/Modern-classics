@@ -75,11 +75,24 @@ def init_db() -> None:
             )
             """
         )
+        # Original keys of starter books the user removed or renamed, so the
+        # seed merge below does not bring them back.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS seed_skip (
+                title  TEXT NOT NULL,
+                author TEXT NOT NULL,
+                series TEXT NOT NULL,
+                PRIMARY KEY (title, author, series)
+            )
+            """
+        )
         # Merge the seed list in: new seed titles appear, existing state is kept.
         conn.executemany(
             "INSERT OR IGNORE INTO books (title, author, series, year, updated_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [(b[0], b[1], b[2], b[3], now()) for b in SEED_BOOKS],
+            "SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS ("
+            "SELECT 1 FROM seed_skip WHERE title = ? AND author = ? AND series = ?)",
+            [(b[0], b[1], b[2], b[3], now(), b[0], b[1], b[2]) for b in SEED_BOOKS],
         )
 
 
@@ -95,6 +108,14 @@ def get_book(conn: sqlite3.Connection, book_id: int) -> dict:
     if row is None:
         raise HTTPException(404, "Book not found")
     return row_to_dict(row)
+
+
+def remember_seed_removed(conn: sqlite3.Connection, book: dict) -> None:
+    """Record a starter book's original key so init_db does not re-add it."""
+    conn.execute(
+        "INSERT OR IGNORE INTO seed_skip (title, author, series) VALUES (?, ?, ?)",
+        (book["title"], book["author"], book["series"]),
+    )
 
 
 # ---------------------------------------------------------------- models
@@ -172,6 +193,10 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         current = get_book(conn, book_id)
         if not changes:
             return current
+        if not current["custom"] and any(
+            k in changes and changes[k] != current[k] for k in ("title", "author", "series")
+        ):
+            remember_seed_removed(conn, current)
         if changes.get("owned") and not current["owned"]:
             changes["acquired_at"] = now()
             changes["wishlist"] = False  # owning it takes it off the wishlist
@@ -194,7 +219,9 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
 @app.delete("/api/books/{book_id}", status_code=204, response_class=Response)
 def delete_book(book_id: int):
     with db() as conn:
-        get_book(conn, book_id)
+        book = get_book(conn, book_id)
+        if not book["custom"]:
+            remember_seed_removed(conn, book)
         conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
 
 
