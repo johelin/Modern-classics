@@ -176,3 +176,38 @@ def test_delete_handler_does_not_swallow_failed_delete(client):
     after = js[line_end : line_end + 120]
     assert "return" in after
     assert js.index("return", line_end) < js.index("state.books = state.books.filter", line_end)
+
+
+def test_whitespace_only_title_or_author_is_rejected(client):
+    base = {"title": "T", "author": "A", "series": "Penguin Classics"}
+    assert client.post("/api/books", json={**base, "title": "   "}).status_code == 422
+    assert client.post("/api/books", json={**base, "author": "\t "}).status_code == 422
+    book = first_book(client)
+    assert client.patch(f"/api/books/{book['id']}", json={"title": "  "}).status_code == 422
+
+
+def test_patch_strips_title_and_author(client):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={"title": " x ", "author": " y "})
+    assert r.status_code == 200
+    assert r.json()["title"] == "x"
+    assert r.json()["author"] == "y"
+
+
+def test_removed_and_renamed_seed_books_do_not_return_after_restart(client):
+    import main
+
+    books = client.get("/api/books").json()
+    removed, renamed = books[0], books[1]
+    assert client.delete(f"/api/books/{removed['id']}").status_code == 204
+    r = client.patch(f"/api/books/{renamed['id']}", json={"title": "My Own Title"})
+    assert r.status_code == 200
+
+    main.init_db()  # simulates an app restart
+
+    after = client.get("/api/books").json()
+    assert len(after) == len(SEED_BOOKS) - 1
+    keys = {(b["title"], b["author"], b["series"]) for b in after}
+    assert (removed["title"], removed["author"], removed["series"]) not in keys
+    assert (renamed["title"], renamed["author"], renamed["series"]) not in keys
+    assert any(b["title"] == "My Own Title" for b in after)
