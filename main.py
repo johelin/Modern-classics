@@ -1,12 +1,14 @@
 """Shelf — a personal tracker for Penguin Random House classics.
 
 Runs a small FastAPI app backed by SQLite. Book state (owned, wishlist,
-read, rating, notes) is stored in /data/shelf.db so it survives container
-rebuilds when /data is mounted as a volume.
+read, rating, notes) is stored in /data/shelf.db. docker-compose.yml mounts
+the project's data/ folder there, so the shelf lives on the host and no Docker
+command can delete it. Daily backups go to data/backups.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
@@ -26,6 +28,12 @@ BASE_DIR = Path(__file__).parent
 DB_PATH = Path(os.environ.get("SHELF_DB", BASE_DIR / "data" / "shelf.db"))
 # "key" must be requested too, or Open Library leaves the editions list empty.
 COVER_FIELDS = "key,cover_i,editions,editions.cover_i"
+BACKUP_DIR = DB_PATH.parent / "backups"
+KEEP_BACKUPS = 14  # per kind: daily, and before-import
+BACKUP_CHECK_SECONDS = 3600
+# Where the shelf lived before it moved to the data/ folder (the old Docker
+# volume, mounted read-only). Copied over once if the new database is missing.
+LEGACY_DB = Path(os.environ.get("SHELF_LEGACY_DB", "/legacy/shelf.db"))
 SERIES = ("Penguin Classics", "Penguin Modern Classics", "Vintage Classics")
 
 Series = Literal["Penguin Classics", "Penguin Modern Classics", "Vintage Classics"]
@@ -49,6 +57,62 @@ def db():
 
 def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _copy_db(src: Path, dest: Path) -> None:
+    """Copy a SQLite database consistently, writing to a temp file first."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    source = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    target = sqlite3.connect(tmp)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+    tmp.replace(dest)
+
+
+def migrate_legacy_db() -> bool:
+    """Bring the shelf over from the old Docker volume, once, if needed."""
+    if DB_PATH.exists() or not LEGACY_DB.exists():
+        return False
+    _copy_db(LEGACY_DB, DB_PATH)
+    return True
+
+
+def backup_db(kind: str = "daily") -> Path | None:
+    """Save a copy of the shelf in BACKUP_DIR and prune old copies.
+
+    "daily" makes at most one copy per day (shelf-YYYY-MM-DD.db); any other
+    kind is timestamped (shelf-YYYY-MM-DDTHHMMSS-<kind>.db). The newest
+    KEEP_BACKUPS of each kind are kept.
+    """
+    if not DB_PATH.exists():
+        return None
+    stamp = datetime.now(UTC)
+    if kind == "daily":
+        dest = BACKUP_DIR / f"shelf-{stamp:%Y-%m-%d}.db"
+        pattern = "shelf-????-??-??.db"
+        if dest.exists():
+            return dest
+    else:
+        dest = BACKUP_DIR / f"shelf-{stamp:%Y-%m-%dT%H%M%S}-{kind}.db"
+        pattern = f"shelf-*-{kind}.db"
+    _copy_db(DB_PATH, dest)
+    for old in sorted(BACKUP_DIR.glob(pattern))[:-KEEP_BACKUPS]:
+        old.unlink(missing_ok=True)
+    return dest
+
+
+async def backup_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(backup_db)
+        except (OSError, sqlite3.Error) as err:
+            print(f"shelf: daily backup failed: {err}", flush=True)
+        await asyncio.sleep(BACKUP_CHECK_SECONDS)
 
 
 def init_db() -> None:
@@ -178,8 +242,14 @@ class ImportItem(BaseModel):
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    migrate_legacy_db()
+    backup_db()  # before init_db changes anything
     init_db()
-    yield
+    task = asyncio.create_task(backup_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 app = FastAPI(title="Shelf", lifespan=lifespan)
@@ -317,6 +387,7 @@ def export_books() -> dict:
 
 @app.post("/api/import")
 def import_books(items: list[ImportItem]) -> dict:
+    backup_db("before-import")  # an import overwrites state, so keep a way back
     imported = 0
     with db() as conn:
         for it in items:
