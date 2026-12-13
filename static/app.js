@@ -384,6 +384,7 @@ function renderDetail(b) {
   $("#detail-body").innerHTML = `
     <div class="detail-side">
       ${coverHTML(b)}
+      <button type="button" class="btn btn-ghost btn-block" id="choose-cover">${b.cover_choice ? "Change cover" : "Choose cover"}</button>
     </div>
     <div class="detail-main">
       <div>
@@ -483,6 +484,8 @@ $("#detail").addEventListener("click", async e => {
     rateFromClick(stars, e);
   } else if (read) {
     patchBook(id, { read_state: read.dataset.read });
+  } else if (e.target.closest("#choose-cover")) {
+    openCoverPicker(b);
   } else if (e.target.closest("#delete-book")) {
     if (!confirm(`Remove “${b.title}” from your list? Your rating and notes for it will be lost.`)) return;
     try {
@@ -762,6 +765,68 @@ $("#gr-body").addEventListener("click", async e => {
   }
 });
 $("#goodreads-dialog").addEventListener("close", () => { gr.csv = ""; gr.preview = null; });
+
+// ------------------------------------------------------------------ cover picker
+
+// Every edition cover Open Library has for the book; the user's pick is kept
+// (and included in backups) instead of the automatic one.
+const thumb = id => `https://covers.openlibrary.org/b/id/${id}-M.jpg?default=false`;
+
+function coverOptionHTML(c, current) {
+  const caption = [c.publisher, c.year].filter(Boolean).join(" · ") || (c.cover_id === current ? "Current cover" : "Edition unknown");
+  return `<button type="button" class="cover-option" data-cover-id="${c.cover_id}" aria-pressed="${c.cover_id === current}" title="${esc(caption)}">
+      <span class="cover-option-img"><img src="${thumb(c.cover_id)}" alt="" loading="lazy" decoding="async"
+        onload="this.classList.add('loaded')" onerror="this.closest('.cover-option').remove()"></span>
+      <small>${esc(caption)}</small>
+    </button>`;
+}
+
+async function openCoverPicker(b) {
+  const body = $("#covers-body");
+  body.dataset.id = b.id;
+  body.innerHTML = `<h2>Choose a cover</h2><p class="muted">Finding every edition of <em>${esc(b.title)}</em> on Open Library…</p>`;
+  $("#covers-dialog").showModal();
+  let data;
+  try {
+    data = await api(`/api/books/${b.id}/covers`);
+  } catch (err) {
+    body.innerHTML = `<h2>Choose a cover</h2><p class="gr-error" role="alert">${esc(err.message)}</p>`;
+    return;
+  }
+  if (body.dataset.id !== String(b.id) || !$("#covers-dialog").open) return; // closed meanwhile
+  const own = data.covers.filter(c => c.series_edition);
+  const other = data.covers.filter(c => !c.series_edition);
+  const publisher = b.series === "Vintage Classics" ? "Vintage" : "Penguin";
+  const section = (title, list) => list.length ? `
+    <section><h3>${title} <span class="muted">${list.length}</span></h3>
+      <div class="covers-grid">${list.map(c => coverOptionHTML(c, data.current)).join("")}</div></section>` : "";
+  body.innerHTML = `
+    <h2>Choose a cover</h2>
+    <p class="muted">${data.covers.length ? `${data.covers.length} cover${data.covers.length === 1 ? "" : "s"} for <em>${esc(b.title)}</em> from Open Library. Click the one you like.` : `Open Library has no covers for <em>${esc(b.title)}</em> yet.`}</p>
+    ${section(`${publisher} editions`, own)}
+    ${section(own.length ? "Other editions" : "Editions", other)}
+    ${data.chosen ? '<div class="covers-actions"><button type="button" class="btn btn-ghost" id="cover-auto">Go back to the automatic cover</button></div>' : ""}`;
+}
+
+async function setCover(id, coverId) {
+  try {
+    const updated = await api(`/api/books/${id}/cover`, { method: "PUT", body: { cover_id: coverId } });
+    Object.assign(byId(id), updated);
+    $("#covers-dialog").close();
+    render();
+    if ($("#detail").open && Number($("#detail").dataset.id) === id) renderDetail(byId(id));
+    toast(coverId ? "Cover updated" : "Back to the automatic cover");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$("#covers-body").addEventListener("click", e => {
+  const id = Number($("#covers-body").dataset.id);
+  const option = e.target.closest("[data-cover-id]");
+  if (option) setCover(id, Number(option.dataset.coverId));
+  else if (e.target.id === "cover-auto") setCover(id, null);
+});
 
 // ------------------------------------------------------------------ toast
 

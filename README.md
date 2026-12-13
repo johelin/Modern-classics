@@ -45,6 +45,8 @@ without an account.
 - Search with the box at the top, or press `/` to jump to it.
 - Your shelf is saved automatically, in the `data` folder inside the Shelf folder.
   Shelf also makes a backup copy every day in `data/backups` (the last 14 days are kept).
+- **Choose cover** in a book's details shows every edition cover Open Library has for it,
+  Penguin and Vintage editions first. Click the one you like; it's kept, and included in backups.
 - **Import from Goodreads** at the bottom of the page finds the classics in your Goodreads
   library. In Goodreads, go to **My Books → Import and export → Export Library**, download
   the file, and choose it in Shelf. You see what will change before anything does, and it

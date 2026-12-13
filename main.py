@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import os
+import re
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
@@ -137,16 +138,18 @@ def init_db() -> None:
                 cover_checked INTEGER NOT NULL DEFAULT 0,
                 custom        INTEGER NOT NULL DEFAULT 0,
                 language      TEXT,
+                cover_choice  INTEGER,
                 acquired_at   TEXT,
                 updated_at    TEXT,
                 UNIQUE (title, author, series)
             )
             """
         )
-        # Databases created before the language tag existed need the column.
+        # Databases created before these columns existed need them added.
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(books)")}
-        if "language" not in columns:
-            conn.execute("ALTER TABLE books ADD COLUMN language TEXT")
+        for column, kind in (("language", "TEXT"), ("cover_choice", "INTEGER")):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE books ADD COLUMN {column} {kind}")
         # Original keys of starter books the user removed or renamed, so the
         # seed merge below does not bring them back.
         conn.execute(
@@ -239,6 +242,7 @@ class ImportItem(BaseModel):
     rating: float = Field(default=0, ge=0, le=5, multiple_of=0.25)
     notes: str = ""
     language: Language | None = None
+    cover_choice: int | None = Field(default=None, gt=0)
     acquired_at: str | None = None
 
 
@@ -304,6 +308,7 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         if "title" in changes or "author" in changes:
             changes["cover_checked"] = False
             changes["cover_url"] = None
+            changes["cover_choice"] = None
         changes["updated_at"] = now()
         cols = ", ".join(f"{k} = ?" for k in changes)
         try:
@@ -373,14 +378,133 @@ async def lookup_cover(book_id: int) -> dict:
         return get_book(conn, book_id)
 
 
+# ---------------------------------------------------------------- cover picker
+
+OPEN_LIBRARY = "https://openlibrary.org"
+OL_HEADERS = {"User-Agent": "shelf-local/1.0"}
+WORK_FIELDS = "key,title,author_name,edition_count"
+MAX_COVER_WORKS = 3
+
+
+def cover_url(cover_id: int, size: str = "L") -> str:
+    return f"https://covers.openlibrary.org/b/id/{cover_id}-{size}.jpg"
+
+
+def cover_id_of(url: str | None) -> int | None:
+    m = re.search(r"/b/id/(\d+)-", url or "")
+    return int(m.group(1)) if m else None
+
+
+class CoverChoice(BaseModel):
+    cover_id: int | None = Field(gt=0)  # null goes back to the automatic cover
+
+
+@app.get("/api/books/{book_id}/covers")
+async def list_covers(book_id: int) -> dict:
+    """Every edition cover Open Library has for this book, own series first."""
+    with db() as conn:
+        book = get_book(conn, book_id)
+        others = [
+            r["title"]
+            for r in conn.execute(
+                "SELECT title, author FROM books WHERE id != ?", (book_id,)
+            ).fetchall()
+            if goodreads.same_author(r["author"], book["author"])
+        ]
+    publisher = "vintage" if book["series"] == "Vintage Classics" else "penguin"
+    own_keys = goodreads.title_keys(book["title"])
+    # Open Library sometimes files one book's editions under another by the
+    # same author (Fagles' Iliad under the Odyssey): skip those.
+    other_keys = [goodreads.title_keys(t) for t in others]
+
+    def other_book(edition_title: str) -> bool:
+        keys = goodreads.title_keys(edition_title)
+        return not goodreads.title_score(own_keys, keys) and any(
+            goodreads.title_score(k, keys) for k in other_keys
+        )
+
+    title = book["title"].replace('"', "")
+    author = book["author"].replace('"', "")
+    try:
+        async with httpx.AsyncClient(timeout=20, headers=OL_HEADERS) as client:
+            # A plain search ranks the main work first, even when Open Library
+            # files it under the original title (Ὀδύσσεια, L'étranger). Other
+            # results with the same title and author add more English editions.
+            r = await client.get(
+                f"{OPEN_LIBRARY}/search.json",
+                params={"q": f"{title} {author}", "limit": 10, "fields": WORK_FIELDS},
+            )
+            r.raise_for_status()
+            docs = r.json().get("docs", [])
+            same = [
+                d
+                for d in docs[1:]
+                if goodreads.title_score(own_keys, goodreads.title_keys(d.get("title") or ""))
+                and any(
+                    goodreads.same_author(book["author"], a) for a in d.get("author_name") or []
+                )
+            ]
+            entries = []
+            for work in (docs[:1] + same)[:MAX_COVER_WORKS]:
+                r = await client.get(
+                    f"{OPEN_LIBRARY}{work['key']}/editions.json", params={"limit": 1000}
+                )
+                r.raise_for_status()
+                entries += r.json().get("entries", [])
+    except (httpx.HTTPError, ValueError, KeyError) as err:
+        raise HTTPException(502, "Couldn't reach Open Library. Try again in a moment.") from err
+
+    covers, seen = [], set()
+    for edition in entries:
+        ids = [i for i in edition.get("covers") or [] if isinstance(i, int) and i > 0]
+        if not ids or ids[0] in seen or other_book(str(edition.get("title") or "")):
+            continue
+        seen.add(ids[0])
+        publishers = [p for p in edition.get("publishers") or [] if isinstance(p, str)]
+        own = [p for p in publishers if publisher in p.lower()]
+        year = re.search(r"\b(1[5-9]|20)\d\d\b", str(edition.get("publish_date") or ""))
+        covers.append(
+            {
+                "cover_id": ids[0],
+                "publisher": (own or publishers or [""])[0],
+                "year": int(year.group()) if year else None,
+                "series_edition": bool(own),
+            }
+        )
+    covers.sort(key=lambda c: (not c["series_edition"], -(c["year"] or 0)))
+    current = cover_id_of(book["cover_url"])
+    if current and current not in seen:
+        covers.insert(
+            0, {"cover_id": current, "publisher": "", "year": None, "series_edition": False}
+        )
+    return {"current": current, "chosen": book["cover_choice"], "covers": covers}
+
+
+@app.put("/api/books/{book_id}/cover")
+def choose_cover(book_id: int, choice: CoverChoice) -> dict:
+    """Use the cover the user picked, or (null) go back to the automatic one."""
+    with db() as conn:
+        get_book(conn, book_id)
+        if choice.cover_id:
+            values = (cover_url(choice.cover_id), 1, choice.cover_id)
+        else:
+            values = (None, 0, None)  # unchecked: the automatic lookup runs again
+        conn.execute(
+            "UPDATE books SET cover_url = ?, cover_checked = ?, cover_choice = ?, updated_at = ? "
+            "WHERE id = ?",
+            (*values, now(), book_id),
+        )
+        return get_book(conn, book_id)
+
+
 @app.get("/api/export")
 def export_books() -> dict:
     with db() as conn:
         rows = conn.execute(
             "SELECT title, author, series, year, owned, wishlist, read_state, rating, "
-            "notes, language, acquired_at FROM books "
+            "notes, language, cover_choice, acquired_at FROM books "
             "WHERE owned = 1 OR wishlist = 1 OR rating > 0 OR read_state != 'unread' "
-            "OR notes != '' OR language IS NOT NULL OR custom = 1"
+            "OR notes != '' OR language IS NOT NULL OR cover_choice IS NOT NULL OR custom = 1"
         ).fetchall()
     return {
         "exported_at": now(),
@@ -419,6 +543,12 @@ def import_books(items: list[ImportItem]) -> dict:
                     it.series,
                 ),
             )
+            if it.cover_choice:  # older backups have none: keep the current cover then
+                conn.execute(
+                    "UPDATE books SET cover_url = ?, cover_checked = 1, cover_choice = ? "
+                    "WHERE title = ? AND author = ? AND series = ?",
+                    (cover_url(it.cover_choice), it.cover_choice, it.title, it.author, it.series),
+                )
             imported += 1
     return {"imported": imported}
 
