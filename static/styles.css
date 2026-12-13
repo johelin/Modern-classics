@@ -410,6 +410,7 @@
 
   /* ---------- dialogs ---------- */
   .sheet {
+    margin: auto; /* the reset's margin: 0 would pin dialogs to the top-left corner */
     border: 1px solid var(--line); border-radius: 28px; padding: 0;
     width: min(880px, 100% - 2rem); max-height: min(92dvh, 900px);
     background: var(--surface-solid); color: var(--text);
@@ -481,6 +482,36 @@
   .form-row { display: grid; grid-template-columns: 2fr 1fr; gap: .75rem; }
   details.edit .form { padding: 0; }
   .muted { color: var(--muted); }
+
+  /* ---------- goodreads import ---------- */
+  .sheet-md { width: min(640px, 100% - 2rem); }
+  .gr { gap: 1rem; }
+  .gr h2 { padding-right: 2.5rem; }
+  .gr-steps { display: flex; flex-direction: column; gap: .5rem; padding-left: 1.25rem; font-size: 14px; }
+  .gr-steps li::marker { color: var(--accent); font-weight: 600; }
+  .gr .gr-pick { flex-direction: row; justify-content: center; color: var(--bg); font-size: 15px; cursor: pointer; margin-top: .25rem; }
+  .gr .gr-pick:hover { color: var(--accent-ink); }
+  .gr-note { font-size: 13px; }
+  .gr-error { color: oklch(60% 0.2 25); font-size: 14px; }
+  .gr-all { font-size: 13px; color: var(--muted); }
+  .gr-list {
+    list-style: none; display: flex; flex-direction: column; padding: 0;
+    max-height: min(46dvh, 420px); overflow-y: auto; overscroll-behavior: contain;
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+  }
+  .gr-list li + li { border-top: 1px solid var(--line); }
+  .gr .gr-list label.check { align-items: flex-start; padding: .7rem .9rem; cursor: pointer; }
+  .gr-list label.check:hover { background: var(--bg-2); }
+  .gr-list input { margin-top: .2rem; }
+  .gr-item { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+  .gr-title { font-weight: 500; }
+  .gr-changes { font-size: 13px; color: var(--good); }
+  .gr-from { font-size: 12px; color: var(--muted); }
+  .gr-unmatched summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .gr-unmatched ul { list-style: none; padding: 0; margin: .6rem 0; font-size: 13px; display: flex; flex-direction: column; gap: .3rem; max-height: 180px; overflow-y: auto; }
+  .gr-unmatched p { font-size: 13px; }
+  .gr-actions { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; padding-top: .5rem; }
+  .gr-actions .btn:disabled { opacity: .45; pointer-events: none; }
 
   /* ---------- toast / empty ---------- */
   .toast {
