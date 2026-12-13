@@ -295,7 +295,7 @@ function renderControls() {
 function renderBooks() {
   const list = filtered();
   const grid = $("#books");
-  grid.className = `books ${state.view}`;
+  grid.className = `books ${state.view}${state.sort === "year" ? " sort-year" : ""}`;
   grid.innerHTML = list.map(bookHTML).join("");
   $("#empty").hidden = list.length > 0;
   const owned = list.filter(b => b.owned).length;

@@ -322,3 +322,8 @@ def test_import_rejects_rating_off_the_quarter_scale(client):
     book = first_book(client)
     item = {"title": book["title"], "author": book["author"], "series": book["series"]}
     assert client.post("/api/import", json=[{**item, "rating": 3.3}]).status_code == 422
+
+
+def test_sort_by_year_shows_year_on_cards(client):
+    assert "sort-year" in client.get("/static/app.js").text
+    assert ".books.sort-year .book-year" in client.get("/static/styles.css").text

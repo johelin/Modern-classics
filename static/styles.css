@@ -335,6 +335,7 @@
     .books.list .book-open { padding-right: 150px; }
     .books.list .rating { display: none; }
   }
+  .books.sort-year .book-year { display: block; }
 
   /* ---------- generated covers ---------- */
   .cover {
