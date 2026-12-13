@@ -124,6 +124,7 @@
   .spines i:nth-child(3) { height: 18px; background: var(--pmc); transform: rotate(10deg); transform-origin: bottom; }
 
   .search {
+    position: relative;
     justify-self: center; width: min(460px, 100%);
     display: flex; align-items: center; gap: .6rem;
     padding: 0 .5rem 0 .9rem; height: 42px;
@@ -131,6 +132,16 @@
     transition: border-color .2s, background .2s, box-shadow .2s;
   }
   .search:focus-within { border-color: var(--line-2); background: var(--surface-solid); box-shadow: 0 0 0 4px oklch(from var(--accent) l c h / .12); }
+  .suggest {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30;
+    margin: 0; padding: .35rem; list-style: none;
+    background: var(--surface-solid); border: 1px solid var(--line-2); border-radius: 16px;
+    box-shadow: 0 12px 32px oklch(0% 0 0 / .18);
+  }
+  .suggest[hidden] { display: none; }
+  .suggest li { padding: .5rem .7rem; border-radius: 10px; cursor: pointer; font-size: 14px; display: flex; justify-content: space-between; gap: 1rem; }
+  .suggest li small { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .suggest li[aria-selected="true"] { background: var(--bg-2); }
   .search svg { width: 17px; height: 17px; color: var(--muted); flex: none; }
   .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; height: 100%; }
   .search input::-webkit-search-cancel-button { display: none; }
