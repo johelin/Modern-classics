@@ -197,3 +197,25 @@ def test_old_database_gets_the_cover_choice_column(tmp_path, monkeypatch):
         book = c.get("/api/books").json()[0]
         assert book["cover_choice"] is None
         assert c.put(f"/api/books/{book['id']}/cover", json={"cover_id": 7}).status_code == 200
+
+
+def test_cover_lookup_stores_open_library_page_count(client, open_library, monkeypatch):
+    WORKS["docs"][0]["number_of_pages_median"] = 416
+    try:
+        book = odyssey(client)
+        assert book["pages"] is None
+        r = client.post(f"/api/books/{book['id']}/cover")
+        assert r.json()["pages"] == 416
+    finally:
+        WORKS["docs"][0].pop("number_of_pages_median")
+
+
+def test_cover_lookup_keeps_a_page_count_you_typed(client, open_library):
+    WORKS["docs"][0]["number_of_pages_median"] = 416
+    try:
+        book = odyssey(client)
+        client.patch(f"/api/books/{book['id']}", json={"pages": 300})
+        r = client.post(f"/api/books/{book['id']}/cover")
+        assert r.json()["pages"] == 300
+    finally:
+        WORKS["docs"][0].pop("number_of_pages_median")

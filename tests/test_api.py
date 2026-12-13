@@ -328,3 +328,63 @@ def test_import_rejects_rating_off_the_quarter_scale(client):
 def test_sort_by_year_shows_year_on_cards(client):
     assert "sort-year" in client.get("/static/app.js").text
     assert ".books.sort-year .book-year" in client.get("/static/styles.css").text
+
+
+def test_pages_can_be_set_and_cleared(client):
+    book = first_book(client)
+    assert book["pages"] is None
+    r = client.patch(f"/api/books/{book['id']}", json={"pages": 320})
+    assert r.status_code == 200
+    assert r.json()["pages"] == 320
+    r = client.patch(f"/api/books/{book['id']}", json={"pages": None})
+    assert r.status_code == 200
+    assert r.json()["pages"] is None
+
+
+@pytest.mark.parametrize("bad", [0, -5, "many", 1.5, 1_000_000])
+def test_invalid_pages_are_rejected(client, bad):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={"pages": bad})
+    assert r.status_code == 422
+    assert client.get("/api/books").json()[0]["pages"] is None
+
+
+def test_pages_survive_export_and_import(client):
+    book = first_book(client)
+    client.patch(f"/api/books/{book['id']}", json={"pages": 211})
+    exported = client.get("/api/export").json()["books"]
+    assert [b["pages"] for b in exported] == [211]
+    client.patch(f"/api/books/{book['id']}", json={"pages": None})
+    assert client.post("/api/import", json=exported).status_code == 200
+    assert client.get("/api/books").json()[0]["pages"] == 211
+
+
+def test_old_database_without_pages_column_is_migrated(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_file = tmp_path / "old.db"
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, "
+        "author TEXT NOT NULL, series TEXT NOT NULL, year INTEGER, owned INTEGER NOT NULL "
+        "DEFAULT 0, wishlist INTEGER NOT NULL DEFAULT 0, read_state TEXT NOT NULL "
+        "DEFAULT 'unread', rating INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL "
+        "DEFAULT '', cover_url TEXT, cover_checked INTEGER NOT NULL DEFAULT 0, "
+        "custom INTEGER NOT NULL DEFAULT 0, acquired_at TEXT, updated_at TEXT, "
+        "UNIQUE (title, author, series))"
+    )
+    conn.execute(
+        "INSERT INTO books (title, author, series, owned) "
+        "VALUES ('Old', 'Me', 'Penguin Classics', 1)"
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("SHELF_DB", str(db_file))
+    import main
+
+    importlib.reload(main)
+    with TestClient(main.app) as c:
+        old = next(b for b in c.get("/api/books").json() if b["title"] == "Old")
+        assert old["owned"] is True
+        assert old["pages"] is None
+        assert c.patch(f"/api/books/{old['id']}", json={"pages": 99}).json()["pages"] == 99
