@@ -82,9 +82,10 @@ You can also browse [what others have suggested](https://github.com/johelin/Mode
 ## Development
 
 ```sh
-pip install -r requirements-dev.txt   # Python 3.13
-pytest                                # tests
-ruff check . && ruff format --check . # lint
+uv venv --python 3.13 && source .venv/bin/activate
+uv pip install -r pyproject.toml --group dev   # app + test/lint tools
+pytest                                         # tests
+ruff check . && ruff format --check .          # lint
 ```
 
 CI (`.github/workflows/ci.yml`) runs on pull requests to `main` and pushes to `main`:
