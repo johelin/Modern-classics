@@ -395,7 +395,12 @@ $("#detail").addEventListener("click", async e => {
     patchBook(id, { read_state: read.dataset.read });
   } else if (e.target.closest("#delete-book")) {
     if (!confirm(`Remove “${b.title}” from your list? Your rating and notes for it will be lost.`)) return;
-    await api(`/api/books/${id}`, { method: "DELETE" }).catch(err => toast(err.message));
+    try {
+      await api(`/api/books/${id}`, { method: "DELETE" });
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
     state.books = state.books.filter(x => x.id !== id);
     $("#detail").close();
     render();
