@@ -244,6 +244,7 @@
     transition: color .2s;
   }
   .segmented button:hover { color: var(--text); }
+  .segmented button[aria-pressed="true"],
   .segmented button[aria-selected="true"] { color: var(--text); background: var(--surface-solid); box-shadow: 0 1px 3px oklch(0% 0 0 / .12); }
   .segmented .count { font-size: 12px; color: var(--muted); margin-left: .35rem; font-variant-numeric: tabular-nums; }
 
@@ -325,6 +326,7 @@
   .books.list .book-open:hover .cover { transform: none; box-shadow: none; }
   .book-year { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .books.grid .book-year { display: none; }
+  .lang-tag { display: inline-block; margin-top: .25rem; padding: 1px 7px; border: 1px solid var(--line, currentColor); border-radius: 99px; font-size: 11px; color: var(--muted); }
   @media (width < 700px) {
     .books.list .book-meta { grid-template-columns: 1fr; gap: 0; }
     .books.list .book-year { display: none; }
