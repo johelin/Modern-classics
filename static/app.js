@@ -584,10 +584,70 @@ $("#sort").addEventListener("change", e => setFilter("sort", e.target.value));
 document.querySelector(".view-toggle").addEventListener("click", e => { const b = e.target.closest("[data-view]"); if (b) setFilter("view", b.dataset.view); });
 $("#photo-covers").addEventListener("change", e => { state.photos = e.target.checked; savePrefs(); render(); });
 
+// ---- search autocomplete (built from the already-loaded books)
+let suggestions = [];
+let suggestIdx = -1;
+function closeSuggest() {
+  suggestions = []; suggestIdx = -1;
+  $("#suggest").hidden = true;
+  $("#search").setAttribute("aria-expanded", "false");
+}
+function openSuggest(text) {
+  const q = norm(text.trim());
+  if (q.length < 2) return closeSuggest();
+  const seen = new Set();
+  const out = [];
+  for (const b of state.books) {
+    if (norm(b.title).includes(q) && !seen.has(b.title)) { seen.add(b.title); out.push({ text: b.title, hint: b.author }); }
+  }
+  for (const b of state.books) {
+    if (norm(b.author).includes(q) && !seen.has(b.author)) { seen.add(b.author); out.push({ text: b.author, hint: "author" }); }
+  }
+  suggestions = out.slice(0, 8);
+  suggestIdx = -1;
+  if (!suggestions.length) return closeSuggest();
+  $("#suggest").innerHTML = suggestions.map((x, i) =>
+    `<li role="option" data-i="${i}" aria-selected="false"><span>${esc(x.text)}</span><small>${esc(x.hint)}</small></li>`).join("");
+  $("#suggest").hidden = false;
+  $("#search").setAttribute("aria-expanded", "true");
+}
+function markSuggest() {
+  document.querySelectorAll("#suggest li").forEach((li, i) => li.setAttribute("aria-selected", i === suggestIdx));
+}
+function pickSuggest(i) {
+  const x = suggestions[i];
+  if (!x) return;
+  $("#search").value = x.text;
+  state.q = x.text;
+  closeSuggest();
+  renderBooks();
+}
+
 let searchTimer;
 $("#search").addEventListener("input", e => {
   clearTimeout(searchTimer);
+  openSuggest(e.target.value);
   searchTimer = setTimeout(() => { state.q = e.target.value; renderBooks(); }, 120);
+});
+$("#search").addEventListener("keydown", e => {
+  if ($("#suggest").hidden) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const n = suggestions.length;
+    suggestIdx = e.key === "ArrowDown" ? (suggestIdx + 1) % n : (suggestIdx - 1 + n) % n;
+    markSuggest();
+  } else if (e.key === "Enter" && suggestIdx >= 0) {
+    e.preventDefault();
+    pickSuggest(suggestIdx);
+  } else if (e.key === "Escape") {
+    e.stopPropagation();
+    closeSuggest();
+  }
+});
+$("#search").addEventListener("blur", () => setTimeout(closeSuggest, 150));
+$("#suggest").addEventListener("mousedown", e => {
+  const li = e.target.closest("li");
+  if (li) { e.preventDefault(); pickSuggest(+li.dataset.i); }
 });
 
 document.addEventListener("keydown", e => {
