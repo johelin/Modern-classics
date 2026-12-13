@@ -116,6 +116,9 @@ function starsHTML(rating, { size = "", label = "" } = {}) {
   </div>`;
 }
 
+const LANGUAGES = [{ id: "sv", label: "Swedish" }, { id: "en", label: "English" }];
+const languageLabel = id => LANGUAGES.find(l => l.id === id)?.label;
+
 function bookHTML(b) {
   const badge = b.owned
     ? `<span class="badge owned">${ICON.check}${b.read_state === "read" ? "Read" : "Owned"}</span>`
@@ -129,6 +132,7 @@ function bookHTML(b) {
           <div class="book-title">${esc(b.title)}</div>
           <div class="book-author"><span class="author-link" role="link" tabindex="0" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</span></div>
           <div class="book-year">${fmtYear(b.year)}</div>
+          ${b.language ? `<span class="lang-tag">${languageLabel(b.language)}</span>` : ""}
         </div>
       </button>
       <div class="book-foot">
@@ -330,6 +334,13 @@ function renderDetail(b) {
       </div>
 
       <div>
+        <div class="field-label">Read in</div>
+        <div class="segmented" role="group" aria-label="Language you read it in">
+          ${LANGUAGES.map(l => `<button type="button" data-lang="${l.id}" aria-pressed="${b.language === l.id}">${l.label}</button>`).join("")}
+        </div>
+      </div>
+
+      <div>
         <div class="field-label">Your rating</div>
         ${starsHTML(b.rating, { size: "lg", label: b.title })}
       </div>
@@ -393,7 +404,11 @@ $("#detail").addEventListener("click", async e => {
   const b = byId(id);
   const rate = e.target.closest("[data-rate]");
   const read = e.target.closest("[data-read]");
-  if (rate) {
+  const lang = e.target.closest("[data-lang]");
+  if (lang) {
+    // Clicking the selected language again clears the tag.
+    patchBook(id, { language: lang.dataset.lang === b.language ? null : lang.dataset.lang });
+  } else if (rate) {
     const n = Number(rate.dataset.rate);
     patchBook(id, { rating: n === b.rating ? 0 : n });
   } else if (read) {

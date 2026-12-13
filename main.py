@@ -30,6 +30,7 @@ SERIES = ("Penguin Classics", "Penguin Modern Classics", "Vintage Classics")
 
 Series = Literal["Penguin Classics", "Penguin Modern Classics", "Vintage Classics"]
 ReadState = Literal["unread", "reading", "read"]
+Language = Literal["sv", "en"]
 
 
 # ---------------------------------------------------------------- database
@@ -69,12 +70,17 @@ def init_db() -> None:
                 cover_url     TEXT,
                 cover_checked INTEGER NOT NULL DEFAULT 0,
                 custom        INTEGER NOT NULL DEFAULT 0,
+                language      TEXT,
                 acquired_at   TEXT,
                 updated_at    TEXT,
                 UNIQUE (title, author, series)
             )
             """
         )
+        # Databases created before the language tag existed need the column.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(books)")}
+        if "language" not in columns:
+            conn.execute("ALTER TABLE books ADD COLUMN language TEXT")
         # Original keys of starter books the user removed or renamed, so the
         # seed merge below does not bring them back.
         conn.execute(
@@ -135,6 +141,9 @@ class BookIn(BaseModel):
     _strip_text = field_validator("title", "author", mode="before")(_strip)
 
 
+NULLABLE_FIELDS = {"year", "language"}
+
+
 class BookPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     author: str | None = Field(default=None, min_length=1, max_length=200)
@@ -145,6 +154,7 @@ class BookPatch(BaseModel):
     read_state: ReadState | None = None
     rating: int | None = Field(default=None, ge=0, le=5)
     notes: str | None = Field(default=None, max_length=10_000)
+    language: Language | None = None  # explicit null clears the tag
 
     _strip_text = field_validator("title", "author", mode="before")(_strip)
 
@@ -159,6 +169,7 @@ class ImportItem(BaseModel):
     read_state: ReadState = "unread"
     rating: int = Field(default=0, ge=0, le=5)
     notes: str = ""
+    language: Language | None = None
     acquired_at: str | None = None
 
 
@@ -198,6 +209,10 @@ def add_book(book: BookIn) -> dict:
 @app.patch("/api/books/{book_id}")
 def update_book(book_id: int, patch: BookPatch) -> dict:
     changes = patch.model_dump(exclude_unset=True)
+    # year and language may be cleared; every other field is NOT NULL.
+    nulls = [k for k, v in changes.items() if v is None and k not in NULLABLE_FIELDS]
+    if nulls:
+        raise HTTPException(422, f"Fields cannot be null: {', '.join(nulls)}")
     with db() as conn:
         current = get_book(conn, book_id)
         if not changes:
@@ -288,9 +303,9 @@ def export_books() -> dict:
     with db() as conn:
         rows = conn.execute(
             "SELECT title, author, series, year, owned, wishlist, read_state, rating, "
-            "notes, acquired_at FROM books "
+            "notes, language, acquired_at FROM books "
             "WHERE owned = 1 OR wishlist = 1 OR rating > 0 OR read_state != 'unread' "
-            "OR notes != '' OR custom = 1"
+            "OR notes != '' OR language IS NOT NULL OR custom = 1"
         ).fetchall()
     return {
         "exported_at": now(),
@@ -312,7 +327,7 @@ def import_books(items: list[ImportItem]) -> dict:
             )
             conn.execute(
                 "UPDATE books SET owned = ?, wishlist = ?, read_state = ?, rating = ?, "
-                "notes = ?, acquired_at = ?, updated_at = ? "
+                "notes = ?, language = ?, acquired_at = ?, updated_at = ? "
                 "WHERE title = ? AND author = ? AND series = ?",
                 (
                     it.owned,
@@ -320,6 +335,7 @@ def import_books(items: list[ImportItem]) -> dict:
                     it.read_state,
                     it.rating,
                     it.notes,
+                    it.language,
                     it.acquired_at,
                     now(),
                     it.title,
