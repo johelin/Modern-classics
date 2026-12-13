@@ -1,0 +1,26 @@
+name: 💡 Suggestion
+description: An idea, a wish or anything that could make Shelf better.
+title: "Suggestion: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for trying Shelf! Every idea is welcome, big or small.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's your idea?
+      description: Describe it in your own words. No technical detail needed.
+      placeholder: It would be nice if I could…
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+      description: Optional. What would it make easier or more fun?
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Optional. Screenshots, examples from other apps, books it applies to…

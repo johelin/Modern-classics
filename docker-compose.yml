@@ -1,8 +1,11 @@
+# Fixed project name: the shelf keeps the same data volume whatever the folder is called.
+name: modern-classics
+
 services:
   shelf:
     build: .
     container_name: shelf
-    # Bound to localhost only: the site is reachable from this Mac, not the network.
+    # Bound to localhost only: the site is reachable from this computer, not the network.
     ports:
       - "127.0.0.1:8080:8000"
     volumes:
