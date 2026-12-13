@@ -654,6 +654,115 @@ $("#import-file").addEventListener("change", async e => {
   e.target.value = "";
 });
 
+// ------------------------------------------------------------------ goodreads
+
+// Goodreads has no API any more: the user exports their library as a CSV,
+// the server matches it against the shelf, and nothing changes until they
+// confirm the ticked books.
+const gr = { csv: "", preview: null };
+const SHELF_LABEL = { read: "Read", "currently-reading": "Reading", "to-read": "Want to read" };
+
+function grIntro(error = "") {
+  $("#gr-body").innerHTML = `
+    <h2>From Goodreads</h2>
+    <p class="muted">Find the classics you've read, rated or want to read on Goodreads, and update your shelf to match.</p>
+    <ol class="gr-steps">
+      <li>On <strong>goodreads.com</strong>, go to <strong>My Books</strong>, then <strong>Import and export</strong> (in the left column).</li>
+      <li>Click <strong>Export Library</strong>, wait for the link, and download the file.</li>
+      <li>Choose that file here.</li>
+    </ol>
+    ${error ? `<p class="gr-error" role="alert">${esc(error)}</p>` : ""}
+    <label class="btn btn-primary btn-block gr-pick">Choose Goodreads file
+      <input type="file" id="gr-file" accept=".csv,text/csv" hidden></label>
+    <p class="muted gr-note">Nothing changes until you confirm. Shelf never lowers what you've already set: read stays read, and your ratings and notes are kept.</p>`;
+}
+
+function grPreview() {
+  const { total, matched, unmatched } = gr.preview;
+  const todo = matched.filter(m => m.changes.length);
+  const done = matched.length - todo.length;
+  $("#gr-body").innerHTML = `
+    <h2>Found ${matched.length} classic${matched.length === 1 ? "" : "s"}</h2>
+    <p class="muted">${matched.length} of the ${total} books in your Goodreads library are on the list.
+      ${todo.length ? "Untick anything you don't want to update." : "Your shelf already matches Goodreads."}
+      ${done ? `${done} already up to date.` : ""}</p>
+    ${todo.length ? `
+      <label class="check gr-all"><input type="checkbox" id="gr-all" checked> Select all</label>
+      <ul class="gr-list">${todo.map(m => `
+        <li><label class="check">
+          <input type="checkbox" value="${m.book_id}" checked>
+          <span class="gr-item">
+            <span class="gr-title">${esc(m.title)} <span class="muted">· ${esc(m.author)}</span></span>
+            <span class="gr-changes">${m.changes.map(esc).join(" · ")}</span>
+            ${m.goodreads_title !== m.title ? `<span class="gr-from">Goodreads: “${esc(m.goodreads_title)}”</span>` : ""}
+          </span>
+        </label></li>`).join("")}
+      </ul>` : ""}
+    ${unmatched.length ? `
+      <details class="gr-unmatched">
+        <summary>${unmatched.length} Goodreads book${unmatched.length === 1 ? " isn't" : "s aren't"} on the classics list</summary>
+        <ul>${unmatched.map(u => `<li>${esc(u.title)} <span class="muted">· ${esc(u.author)}${SHELF_LABEL[u.shelf] ? ` · ${SHELF_LABEL[u.shelf]}` : ""}</span></li>`).join("")}</ul>
+        <p class="muted">Add any of these yourself with <strong>Add book</strong> if they belong on your shelf.</p>
+      </details>` : ""}
+    <div class="gr-actions">
+      <button type="button" class="btn btn-ghost" id="gr-again">Choose another file</button>
+      ${todo.length ? '<button type="button" class="btn btn-primary" id="gr-apply"></button>' : '<button type="button" class="btn btn-primary" id="gr-close">Done</button>'}
+    </div>`;
+  grCount();
+}
+
+const grTicked = () => [...$("#gr-body").querySelectorAll(".gr-list input:checked")].map(i => Number(i.value));
+function grCount() {
+  const btn = $("#gr-apply");
+  if (!btn) return;
+  const n = grTicked().length;
+  btn.textContent = `Update ${n} book${n === 1 ? "" : "s"}`;
+  btn.disabled = n === 0;
+}
+
+$("#goodreads-btn").addEventListener("click", () => { grIntro(); $("#goodreads-dialog").showModal(); });
+
+$("#gr-body").addEventListener("change", async e => {
+  if (e.target.id === "gr-file") {
+    const file = e.target.files[0];
+    if (!file) return;
+    $("#gr-body").innerHTML = '<h2>From Goodreads</h2><p class="muted">Matching your books…</p>';
+    try {
+      gr.csv = await file.text();
+      gr.preview = await api("/api/goodreads/preview", { method: "POST", body: { csv: gr.csv } });
+      grPreview();
+    } catch (err) {
+      grIntro(err.message);
+    }
+  } else if (e.target.id === "gr-all") {
+    $("#gr-body").querySelectorAll(".gr-list input").forEach(i => { i.checked = e.target.checked; });
+    grCount();
+  } else if (e.target.closest(".gr-list")) {
+    const boxes = [...$("#gr-body").querySelectorAll(".gr-list input")];
+    $("#gr-all").checked = boxes.every(i => i.checked);
+    grCount();
+  }
+});
+
+$("#gr-body").addEventListener("click", async e => {
+  if (e.target.id === "gr-again") grIntro();
+  if (e.target.id === "gr-close") $("#goodreads-dialog").close();
+  if (e.target.id === "gr-apply") {
+    e.target.disabled = true;
+    try {
+      const res = await api("/api/goodreads/apply", { method: "POST", body: { csv: gr.csv, book_ids: grTicked() } });
+      state.books = await api("/api/books");
+      render({ animate: true });
+      $("#goodreads-dialog").close();
+      toast(`Updated ${res.updated} book${res.updated === 1 ? "" : "s"} from Goodreads`);
+    } catch (err) {
+      toast(`Goodreads import failed: ${err.message}`);
+      e.target.disabled = false;
+    }
+  }
+});
+$("#goodreads-dialog").addEventListener("close", () => { gr.csv = ""; gr.preview = null; });
+
 // ------------------------------------------------------------------ toast
 
 let toastTimer;

@@ -9,6 +9,7 @@ command can delete it. Daily backups go to data/backups.
 from __future__ import annotations
 
 import asyncio
+import csv
 import os
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
@@ -22,6 +23,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+import goodreads
 from books_seed import SEED_BOOKS
 
 BASE_DIR = Path(__file__).parent
@@ -419,6 +421,91 @@ def import_books(items: list[ImportItem]) -> dict:
             )
             imported += 1
     return {"imported": imported}
+
+
+# ---------------------------------------------------------------- goodreads
+
+MAX_CSV_CHARS = 20_000_000
+
+
+class GoodreadsCSV(BaseModel):
+    csv: str = Field(max_length=MAX_CSV_CHARS)
+
+
+class GoodreadsApply(GoodreadsCSV):
+    book_ids: list[int]
+
+
+def _goodreads_plan(text: str) -> tuple[list[dict], list[goodreads.GoodreadsBook], int]:
+    try:
+        gr_books = goodreads.parse_csv(text)
+    except (goodreads.NotGoodreadsCSV, csv.Error) as err:
+        raise HTTPException(422, str(err)) from err
+    with db() as conn:
+        shelf = [row_to_dict(r) for r in conn.execute("SELECT * FROM books")]
+    matches, unmatched = goodreads.match_books(gr_books, shelf)
+    plan = []
+    for match in matches.values():
+        gr = match.merged
+        changes, said = goodreads.plan_changes(match.book, gr)
+        plan.append(
+            {
+                "book": match.book,
+                "goodreads": {"title": gr.title, "author": gr.author, "shelf": gr.shelf},
+                "changes": changes,
+                "summary": said,
+            }
+        )
+    plan.sort(key=lambda p: (not p["changes"], p["book"]["author"], p["book"]["title"]))
+    return plan, unmatched, len(gr_books)
+
+
+@app.post("/api/goodreads/preview")
+def goodreads_preview(body: GoodreadsCSV) -> dict:
+    """What a Goodreads export would change. Changes nothing."""
+    plan, unmatched, total = _goodreads_plan(body.csv)
+    return {
+        "total": total,
+        "matched": [
+            {
+                "book_id": p["book"]["id"],
+                "title": p["book"]["title"],
+                "author": p["book"]["author"],
+                "series": p["book"]["series"],
+                "goodreads_title": p["goodreads"]["title"],
+                "shelf": p["goodreads"]["shelf"],
+                "changes": p["summary"],
+            }
+            for p in plan
+        ],
+        "unmatched": [
+            {"title": u.title, "author": u.author, "shelf": u.shelf}
+            for u in sorted(unmatched, key=lambda u: (u.author, u.title))
+        ],
+    }
+
+
+@app.post("/api/goodreads/apply")
+def goodreads_apply(body: GoodreadsApply) -> dict:
+    """Apply the previewed changes to the books the user ticked."""
+    plan, _, _ = _goodreads_plan(body.csv)
+    chosen = set(body.book_ids)
+    todo = [p for p in plan if p["book"]["id"] in chosen and p["changes"]]
+    if not todo:
+        return {"updated": 0}
+    backup_db("before-goodreads")  # a way back if the import was not what you wanted
+    with db() as conn:
+        for p in todo:
+            changes = dict(p["changes"])
+            if changes.get("owned"):
+                changes["acquired_at"] = now()
+                changes["wishlist"] = False
+            changes["updated_at"] = now()
+            cols = ", ".join(f"{k} = ?" for k in changes)
+            conn.execute(
+                f"UPDATE books SET {cols} WHERE id = ?", (*changes.values(), p["book"]["id"])
+            )
+    return {"updated": len(todo)}
 
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")

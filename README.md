@@ -45,6 +45,10 @@ without an account.
 - Search with the box at the top, or press `/` to jump to it.
 - Your shelf is saved automatically, in the `data` folder inside the Shelf folder.
   Shelf also makes a backup copy every day in `data/backups` (the last 14 days are kept).
+- **Import from Goodreads** at the bottom of the page finds the classics in your Goodreads
+  library. In Goodreads, go to **My Books → Import and export → Export Library**, download
+  the file, and choose it in Shelf. You see what will change before anything does, and it
+  never lowers what you've already set (a book marked read stays read, ratings and notes are kept).
 - **Export backup** at the bottom of the page saves a copy to a file, and **Import backup**
   brings it back.
 

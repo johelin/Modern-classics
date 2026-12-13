@@ -86,6 +86,8 @@
       <span aria-hidden="true">·</span>
       <label class="link-btn">Import backup<input type="file" id="import-file" accept="application/json" hidden></label>
       <span aria-hidden="true">·</span>
+      <button class="link-btn" id="goodreads-btn">Import from Goodreads</button>
+      <span aria-hidden="true">·</span>
       <label class="switch-inline"><input type="checkbox" id="photo-covers"> Photo covers</label>
     </div>
     <p>Personal collection tracker. Cover images from Open Library.</p>
@@ -118,6 +120,12 @@
       <label class="check"><input type="checkbox" name="owned"> I own this</label>
       <button class="btn btn-primary btn-block" type="submit">Add to shelf</button>
     </form>
+  </dialog>
+
+  <!-- Goodreads import -->
+  <dialog id="goodreads-dialog" class="sheet sheet-md">
+    <form method="dialog" class="sheet-close"><button aria-label="Close">✕</button></form>
+    <div class="form gr" id="gr-body"></div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

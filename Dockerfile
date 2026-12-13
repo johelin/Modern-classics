@@ -10,7 +10,7 @@ WORKDIR /app
 COPY pyproject.toml .
 RUN uv pip install --system --no-cache -r pyproject.toml
 
-COPY main.py books_seed.py ./
+COPY main.py books_seed.py goodreads.py ./
 COPY static ./static
 
 RUN useradd --create-home shelf && mkdir -p /data && chown shelf /data
