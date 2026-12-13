@@ -211,3 +211,19 @@ def test_removed_and_renamed_seed_books_do_not_return_after_restart(client):
     assert (removed["title"], removed["author"], removed["series"]) not in keys
     assert (renamed["title"], renamed["author"], renamed["series"]) not in keys
     assert any(b["title"] == "My Own Title" for b in after)
+
+
+@pytest.mark.parametrize(
+    "field", ["title", "author", "series", "owned", "wishlist", "read_state", "rating", "notes"]
+)
+def test_patch_null_is_rejected_and_book_unchanged(client, field):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={field: None})
+    assert r.status_code == 422
+    after = client.get("/api/books").json()
+    assert next(b for b in after if b["id"] == book["id"]) == book
+
+
+def test_patch_null_year_is_allowed(client):
+    book = first_book(client)
+    assert client.patch(f"/api/books/{book['id']}", json={"year": None}).status_code == 200
