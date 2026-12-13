@@ -309,6 +309,7 @@
     backdrop-filter: blur(8px); box-shadow: 0 2px 8px oklch(0% 0 0 / .18);
   }
   .badge.owned { background: var(--good); color: white; }
+  .badge.read { background: oklch(55% 0.02 270); color: white; }
   .badge.reading { background: oklch(70% 0.13 240); color: white; }
   .badge svg { width: 12px; height: 12px; stroke-width: 3; }
 

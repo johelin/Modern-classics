@@ -193,6 +193,7 @@ const languageLabel = id => LANGUAGES.find(l => l.id === id)?.label;
 function bookHTML(b) {
   const badge = b.owned
     ? `<span class="badge owned">${ICON.check}${b.read_state === "read" ? "Read" : "Owned"}</span>`
+    : b.read_state === "read" ? `<span class="badge read">Read</span>`
     : b.read_state === "reading" ? `<span class="badge reading">Reading</span>` : "";
   return `
     <article class="book" data-id="${b.id}" style="view-transition-name: b${b.id}">
