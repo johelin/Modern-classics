@@ -82,7 +82,6 @@ SEED_BOOKS: list[tuple[str, str, str, int | None]] = [
     ("The Awakening", "Kate Chopin", PC, 1899),
     ("The Souls of Black Folk", "W. E. B. Du Bois", PC, 1903),
     ("The Age of Innocence", "Edith Wharton", PC, 1920),
-
     # ------------------------------------------------------- Penguin Modern Classics
     ("A Room with a View", "E. M. Forster", PMC, 1908),
     ("Howards End", "E. M. Forster", PMC, 1910),
@@ -155,7 +154,6 @@ SEED_BOOKS: list[tuple[str, str, str, int | None]] = [
     ("The Master and Margarita", "Mikhail Bulgakov", PMC, 1967),
     ("Ways of Seeing", "John Berger", PMC, 1972),
     ("The Hearing Trumpet", "Leonora Carrington", PMC, 1974),
-
     # ------------------------------------------------------------- Vintage Classics
     ("Of Human Bondage", "W. Somerset Maugham", VC, 1915),
     ("The Moon and Sixpence", "W. Somerset Maugham", VC, 1919),

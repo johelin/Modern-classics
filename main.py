@@ -10,9 +10,9 @@ from __future__ import annotations
 import os
 import sqlite3
 from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -24,6 +24,8 @@ from books_seed import SEED_BOOKS
 
 BASE_DIR = Path(__file__).parent
 DB_PATH = Path(os.environ.get("SHELF_DB", BASE_DIR / "data" / "shelf.db"))
+# "key" must be requested too, or Open Library leaves the editions list empty.
+COVER_FIELDS = "key,cover_i,editions,editions.cover_i"
 SERIES = ("Penguin Classics", "Penguin Modern Classics", "Vintage Classics")
 
 Series = Literal["Penguin Classics", "Penguin Modern Classics", "Vintage Classics"]
@@ -31,6 +33,7 @@ ReadState = Literal["unread", "reading", "read"]
 
 
 # ---------------------------------------------------------------- database
+
 
 @contextmanager
 def db():
@@ -44,7 +47,7 @@ def db():
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def init_db() -> None:
@@ -96,39 +99,41 @@ def get_book(conn: sqlite3.Connection, book_id: int) -> dict:
 
 # ---------------------------------------------------------------- models
 
+
 class BookIn(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     author: str = Field(min_length=1, max_length=200)
     series: Series
-    year: Optional[int] = None
+    year: int | None = None
 
 
 class BookPatch(BaseModel):
-    title: Optional[str] = Field(default=None, min_length=1, max_length=300)
-    author: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    series: Optional[Series] = None
-    year: Optional[int] = None
-    owned: Optional[bool] = None
-    wishlist: Optional[bool] = None
-    read_state: Optional[ReadState] = None
-    rating: Optional[int] = Field(default=None, ge=0, le=5)
-    notes: Optional[str] = Field(default=None, max_length=10_000)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    author: str | None = Field(default=None, min_length=1, max_length=200)
+    series: Series | None = None
+    year: int | None = None
+    owned: bool | None = None
+    wishlist: bool | None = None
+    read_state: ReadState | None = None
+    rating: int | None = Field(default=None, ge=0, le=5)
+    notes: str | None = Field(default=None, max_length=10_000)
 
 
 class ImportItem(BaseModel):
     title: str
     author: str
     series: Series
-    year: Optional[int] = None
+    year: int | None = None
     owned: bool = False
     wishlist: bool = False
     read_state: ReadState = "unread"
     rating: int = Field(default=0, ge=0, le=5)
     notes: str = ""
-    acquired_at: Optional[str] = None
+    acquired_at: str | None = None
 
 
 # ---------------------------------------------------------------- app
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -155,8 +160,8 @@ def add_book(book: BookIn) -> dict:
                 "VALUES (?, ?, ?, ?, 1, ?)",
                 (book.title.strip(), book.author.strip(), book.series, book.year, now()),
             )
-        except sqlite3.IntegrityError:
-            raise HTTPException(409, "That book is already on the list")
+        except sqlite3.IntegrityError as err:
+            raise HTTPException(409, "That book is already on the list") from err
         return get_book(conn, cur.lastrowid)
 
 
@@ -178,11 +183,11 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         changes["updated_at"] = now()
         cols = ", ".join(f"{k} = ?" for k in changes)
         try:
-            conn.execute(
-                f"UPDATE books SET {cols} WHERE id = ?", (*changes.values(), book_id)
-            )
-        except sqlite3.IntegrityError:
-            raise HTTPException(409, "Another book already has that title, author and series")
+            conn.execute(f"UPDATE books SET {cols} WHERE id = ?", (*changes.values(), book_id))
+        except sqlite3.IntegrityError as err:
+            raise HTTPException(
+                409, "Another book already has that title, author and series"
+            ) from err
         return get_book(conn, book_id)
 
 
@@ -208,14 +213,15 @@ async def lookup_cover(book_id: int) -> dict:
     author = book["author"].replace('"', "")
     cover_id = None
     try:
-        async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "shelf-local/1.0"}) as client:
+        headers = {"User-Agent": "shelf-local/1.0"}
+        async with httpx.AsyncClient(timeout=8, headers=headers) as client:
             for query in (
                 f'title:"{title}" author:"{author}" publisher:{publisher}',
                 f'title:"{title}" author:"{author}"',
             ):
                 r = await client.get(
                     "https://openlibrary.org/search.json",
-                    params={"q": query, "limit": 1, "fields": "key,cover_i,editions,editions.cover_i"},
+                    params={"q": query, "limit": 1, "fields": COVER_FIELDS},
                 )
                 r.raise_for_status()
                 docs = r.json().get("docs", [])
@@ -253,8 +259,7 @@ def export_books() -> dict:
     return {
         "exported_at": now(),
         "books": [
-            {**dict(r), "owned": bool(r["owned"]), "wishlist": bool(r["wishlist"])}
-            for r in rows
+            {**dict(r), "owned": bool(r["owned"]), "wishlist": bool(r["wishlist"])} for r in rows
         ],
     }
 
@@ -274,8 +279,16 @@ def import_books(items: list[ImportItem]) -> dict:
                 "notes = ?, acquired_at = ?, updated_at = ? "
                 "WHERE title = ? AND author = ? AND series = ?",
                 (
-                    it.owned, it.wishlist, it.read_state, it.rating, it.notes,
-                    it.acquired_at, now(), it.title, it.author, it.series,
+                    it.owned,
+                    it.wishlist,
+                    it.read_state,
+                    it.rating,
+                    it.notes,
+                    it.acquired_at,
+                    now(),
+                    it.title,
+                    it.author,
+                    it.series,
                 ),
             )
             imported += 1
