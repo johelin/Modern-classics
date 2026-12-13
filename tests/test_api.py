@@ -162,3 +162,17 @@ def test_cover_lookup_prefers_publisher_edition(client, monkeypatch):
     r = client.post(f"/api/books/{book['id']}/cover").json()
     assert r["cover_checked"] is True
     assert r["cover_url"] == "https://covers.openlibrary.org/b/id/42-L.jpg"
+
+
+def test_delete_handler_does_not_swallow_failed_delete(client):
+    js = client.get("/static/app.js").text
+    start = js.index('method: "DELETE"')
+    line_start = js.rfind("\n", 0, start)
+    line_end = js.index("\n", start)
+    call = js[line_start:line_end]
+    # A .catch here would let the book be removed locally even if the DELETE failed.
+    assert ".catch" not in call
+    # The failure must stop the handler before local state is changed.
+    after = js[line_end : line_end + 120]
+    assert "return" in after
+    assert js.index("return", line_end) < js.index("state.books = state.books.filter", line_end)
