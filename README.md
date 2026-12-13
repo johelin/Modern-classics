@@ -40,21 +40,39 @@ CI (`.github/workflows/ci.yml`) runs on pull requests to `main` and pushes to `m
 - **Version bumped** (pull requests only): `version` in `pyproject.toml` must be a higher
   semantic version than the one on `main`. Bump it in every PR.
 
-## Bug-fix agents
+## Bug-fix and feature agents
 
-Two Claude Code cloud scheduled tasks look for bugs and fix them, using Slack for
-updates and approvals. They work from what is pushed to GitHub, not local changes.
+Two Claude Code cloud scheduled tasks find bugs, fix them and build requested features,
+using Slack for requests, updates and approvals. They work from what is pushed to GitHub,
+not local changes.
 
 | Agent | Runs (Europe/Stockholm) | What it does |
 |---|---|---|
 | 🔍 Nosy Nelly | Daily at 08:00 | Reviews the code and runs the tests to find bugs. Posts a scan summary in `#nosy-nelly` and one message per new bug in `#bob-the-builder`. Never changes code. |
-| 🔨 Bob the Builder | Hourly, 08:00–22:00 | Posts a short proposal for each new bug in `#micro-manager`: the problem, the fix and how. Fixes a bug only after it is approved, then opens a pull request. |
+| 🔨 Bob the Builder | Daily at 09:00, or on demand | Posts a short proposal in `#micro-manager` for each new bug in `#bob-the-builder` and each new feature request in `#feature-beature`. Builds only what is approved, then opens a pull request. |
 
-1. Nosy Nelly reports a bug in `#bob-the-builder`.
-2. Bob posts a proposal in `#micro-manager` and tags the owner.
+To run Bob outside his schedule, for example right after approving a proposal, ask Claude
+Code to run him, or use **Run now** on his scheduled task page.
+
+**Bugs**
+
+1. Nosy Nelly reports a bug in `#bob-the-builder` with an ID like `BUG-20261214-1`.
+2. Bob posts a proposal in `#micro-manager` (problem, fix, how, risk) and tags the owner.
+
+**Features**
+
+1. The owner posts a request as a top-level message in `#feature-beature`. Only the
+   owner's messages count.
+2. Bob replies in the request's thread with an ID like `FEAT-20261214-1` and posts a
+   proposal in `#micro-manager` (request, plan, how, risk). If the request is unclear, he
+   asks one question in the thread instead and proposes once the owner has answered there.
+
+**Then, for both**
+
 3. The owner reacts ✅ to approve or ❌ to reject. Only the owner's reactions count.
-4. On approval, Bob fixes the bug on a `bob/<bug-id>` branch, runs the tests and lint,
-   bumps the version and opens a pull request. He replies in the proposal's thread with the link.
+4. On approval, Bob builds it on a `bob/<id>` branch, adds tests, runs the tests and lint,
+   bumps the version (patch for a bug, minor for a feature) and opens a pull request. He
+   replies with the link in the proposal's thread, and for a feature in the request's thread too.
 5. The owner reviews and merges the pull request. The agents never merge.
 
 Manage the scheduled tasks at <https://claude.ai/code/routines>.
