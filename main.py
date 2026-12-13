@@ -141,6 +141,9 @@ class BookIn(BaseModel):
     _strip_text = field_validator("title", "author", mode="before")(_strip)
 
 
+NULLABLE_FIELDS = {"year", "language"}
+
+
 class BookPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     author: str | None = Field(default=None, min_length=1, max_length=200)
@@ -206,6 +209,10 @@ def add_book(book: BookIn) -> dict:
 @app.patch("/api/books/{book_id}")
 def update_book(book_id: int, patch: BookPatch) -> dict:
     changes = patch.model_dump(exclude_unset=True)
+    # year and language may be cleared; every other field is NOT NULL.
+    nulls = [k for k, v in changes.items() if v is None and k not in NULLABLE_FIELDS]
+    if nulls:
+        raise HTTPException(422, f"Fields cannot be null: {', '.join(nulls)}")
     with db() as conn:
         current = get_book(conn, book_id)
         if not changes:

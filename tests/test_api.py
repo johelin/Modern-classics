@@ -273,3 +273,19 @@ def test_old_database_without_language_column_is_migrated(tmp_path, monkeypatch)
         assert (
             c.patch(f"/api/books/{old['id']}", json={"language": "en"}).json()["language"] == "en"
         )
+
+
+@pytest.mark.parametrize(
+    "field", ["title", "author", "series", "owned", "wishlist", "read_state", "rating", "notes"]
+)
+def test_patch_null_is_rejected_and_book_unchanged(client, field):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={field: None})
+    assert r.status_code == 422
+    after = client.get("/api/books").json()
+    assert next(b for b in after if b["id"] == book["id"]) == book
+
+
+def test_patch_null_year_is_allowed(client):
+    book = first_book(client)
+    assert client.patch(f"/api/books/{book['id']}", json={"year": None}).status_code == 200
