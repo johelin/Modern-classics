@@ -198,6 +198,9 @@ def add_book(book: BookIn) -> dict:
 @app.patch("/api/books/{book_id}")
 def update_book(book_id: int, patch: BookPatch) -> dict:
     changes = patch.model_dump(exclude_unset=True)
+    nulls = [k for k, v in changes.items() if v is None and k != "year"]
+    if nulls:
+        raise HTTPException(422, f"Fields cannot be null: {', '.join(nulls)}")
     with db() as conn:
         current = get_book(conn, book_id)
         if not changes:
