@@ -1,0 +1,290 @@
+"""Shelf — a personal tracker for Penguin Random House classics.
+
+Runs a small FastAPI app backed by SQLite. Book state (owned, wishlist,
+read, rating, notes) is stored in /data/shelf.db so it survives container
+rebuilds when /data is mounted as a volume.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal, Optional
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from books_seed import SEED_BOOKS
+
+BASE_DIR = Path(__file__).parent
+DB_PATH = Path(os.environ.get("SHELF_DB", BASE_DIR / "data" / "shelf.db"))
+SERIES = ("Penguin Classics", "Penguin Modern Classics", "Vintage Classics")
+
+Series = Literal["Penguin Classics", "Penguin Modern Classics", "Vintage Classics"]
+ReadState = Literal["unread", "reading", "read"]
+
+
+# ---------------------------------------------------------------- database
+
+@contextmanager
+def db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def init_db() -> None:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with db() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS books (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                title         TEXT NOT NULL,
+                author        TEXT NOT NULL,
+                series        TEXT NOT NULL,
+                year          INTEGER,
+                owned         INTEGER NOT NULL DEFAULT 0,
+                wishlist      INTEGER NOT NULL DEFAULT 0,
+                read_state    TEXT NOT NULL DEFAULT 'unread',
+                rating        INTEGER NOT NULL DEFAULT 0,
+                notes         TEXT NOT NULL DEFAULT '',
+                cover_url     TEXT,
+                cover_checked INTEGER NOT NULL DEFAULT 0,
+                custom        INTEGER NOT NULL DEFAULT 0,
+                acquired_at   TEXT,
+                updated_at    TEXT,
+                UNIQUE (title, author, series)
+            )
+            """
+        )
+        # Merge the seed list in: new seed titles appear, existing state is kept.
+        conn.executemany(
+            "INSERT OR IGNORE INTO books (title, author, series, year, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(b[0], b[1], b[2], b[3], now()) for b in SEED_BOOKS],
+        )
+
+
+def row_to_dict(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    for key in ("owned", "wishlist", "cover_checked", "custom"):
+        d[key] = bool(d[key])
+    return d
+
+
+def get_book(conn: sqlite3.Connection, book_id: int) -> dict:
+    row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Book not found")
+    return row_to_dict(row)
+
+
+# ---------------------------------------------------------------- models
+
+class BookIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    author: str = Field(min_length=1, max_length=200)
+    series: Series
+    year: Optional[int] = None
+
+
+class BookPatch(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=300)
+    author: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    series: Optional[Series] = None
+    year: Optional[int] = None
+    owned: Optional[bool] = None
+    wishlist: Optional[bool] = None
+    read_state: Optional[ReadState] = None
+    rating: Optional[int] = Field(default=None, ge=0, le=5)
+    notes: Optional[str] = Field(default=None, max_length=10_000)
+
+
+class ImportItem(BaseModel):
+    title: str
+    author: str
+    series: Series
+    year: Optional[int] = None
+    owned: bool = False
+    wishlist: bool = False
+    read_state: ReadState = "unread"
+    rating: int = Field(default=0, ge=0, le=5)
+    notes: str = ""
+    acquired_at: Optional[str] = None
+
+
+# ---------------------------------------------------------------- app
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="Shelf", lifespan=lifespan)
+
+
+@app.get("/api/books")
+def list_books() -> list[dict]:
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM books ORDER BY author, title").fetchall()
+        return [row_to_dict(r) for r in rows]
+
+
+@app.post("/api/books", status_code=201)
+def add_book(book: BookIn) -> dict:
+    with db() as conn:
+        try:
+            cur = conn.execute(
+                "INSERT INTO books (title, author, series, year, custom, updated_at) "
+                "VALUES (?, ?, ?, ?, 1, ?)",
+                (book.title.strip(), book.author.strip(), book.series, book.year, now()),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "That book is already on the list")
+        return get_book(conn, cur.lastrowid)
+
+
+@app.patch("/api/books/{book_id}")
+def update_book(book_id: int, patch: BookPatch) -> dict:
+    changes = patch.model_dump(exclude_unset=True)
+    with db() as conn:
+        current = get_book(conn, book_id)
+        if not changes:
+            return current
+        if changes.get("owned") and not current["owned"]:
+            changes["acquired_at"] = now()
+            changes["wishlist"] = False  # owning it takes it off the wishlist
+        if changes.get("owned") is False:
+            changes["acquired_at"] = None
+        if "title" in changes or "author" in changes:
+            changes["cover_checked"] = False
+            changes["cover_url"] = None
+        changes["updated_at"] = now()
+        cols = ", ".join(f"{k} = ?" for k in changes)
+        try:
+            conn.execute(
+                f"UPDATE books SET {cols} WHERE id = ?", (*changes.values(), book_id)
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Another book already has that title, author and series")
+        return get_book(conn, book_id)
+
+
+@app.delete("/api/books/{book_id}", status_code=204, response_class=Response)
+def delete_book(book_id: int):
+    with db() as conn:
+        get_book(conn, book_id)
+        conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
+
+
+@app.post("/api/books/{book_id}/cover")
+async def lookup_cover(book_id: int) -> dict:
+    """Find a cover image on Open Library once, then cache the result."""
+    with db() as conn:
+        book = get_book(conn, book_id)
+    if book["cover_checked"]:
+        return book
+
+    # Prefer an edition from the series' own publisher, so the cover looks
+    # like the book on the shelf; fall back to the work's main cover.
+    publisher = "Vintage" if book["series"] == "Vintage Classics" else "Penguin"
+    title = book["title"].replace('"', "")
+    author = book["author"].replace('"', "")
+    cover_id = None
+    try:
+        async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "shelf-local/1.0"}) as client:
+            for query in (
+                f'title:"{title}" author:"{author}" publisher:{publisher}',
+                f'title:"{title}" author:"{author}"',
+            ):
+                r = await client.get(
+                    "https://openlibrary.org/search.json",
+                    params={"q": query, "limit": 1, "fields": "key,cover_i,editions,editions.cover_i"},
+                )
+                r.raise_for_status()
+                docs = r.json().get("docs", [])
+                if not docs:
+                    continue
+                editions = docs[0].get("editions", {}).get("docs", [])
+                if "publisher:" in query and editions and editions[0].get("cover_i"):
+                    cover_id = editions[0]["cover_i"]
+                else:
+                    cover_id = docs[0].get("cover_i")
+                if cover_id:
+                    break
+        cover_url = f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg" if cover_id else None
+    except (httpx.HTTPError, ValueError):
+        # Network trouble: leave unchecked so it is retried next visit.
+        return book
+
+    with db() as conn:
+        conn.execute(
+            "UPDATE books SET cover_url = ?, cover_checked = 1 WHERE id = ?",
+            (cover_url, book_id),
+        )
+        return get_book(conn, book_id)
+
+
+@app.get("/api/export")
+def export_books() -> dict:
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT title, author, series, year, owned, wishlist, read_state, rating, "
+            "notes, acquired_at FROM books "
+            "WHERE owned = 1 OR wishlist = 1 OR rating > 0 OR read_state != 'unread' "
+            "OR notes != '' OR custom = 1"
+        ).fetchall()
+    return {
+        "exported_at": now(),
+        "books": [
+            {**dict(r), "owned": bool(r["owned"]), "wishlist": bool(r["wishlist"])}
+            for r in rows
+        ],
+    }
+
+
+@app.post("/api/import")
+def import_books(items: list[ImportItem]) -> dict:
+    imported = 0
+    with db() as conn:
+        for it in items:
+            conn.execute(
+                "INSERT INTO books (title, author, series, year, custom, updated_at) "
+                "VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT (title, author, series) DO NOTHING",
+                (it.title, it.author, it.series, it.year, now()),
+            )
+            conn.execute(
+                "UPDATE books SET owned = ?, wishlist = ?, read_state = ?, rating = ?, "
+                "notes = ?, acquired_at = ?, updated_at = ? "
+                "WHERE title = ? AND author = ? AND series = ?",
+                (
+                    it.owned, it.wishlist, it.read_state, it.rating, it.notes,
+                    it.acquired_at, now(), it.title, it.author, it.series,
+                ),
+            )
+            imported += 1
+    return {"imported": imported}
+
+
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(BASE_DIR / "static" / "index.html")

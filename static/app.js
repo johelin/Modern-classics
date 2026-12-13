@@ -1,0 +1,558 @@
+// Shelf — client. No build step, no framework.
+
+const SERIES = [
+  { id: "all", label: "All series" },
+  { id: "Penguin Classics", label: "Penguin Classics", short: "Classics", var: "--pc" },
+  { id: "Penguin Modern Classics", label: "Modern Classics", short: "Modern", var: "--pmc" },
+  { id: "Vintage Classics", label: "Vintage Classics", short: "Vintage", var: "--vc" },
+];
+
+const STATUSES = [
+  { id: "all", label: "Everything" },
+  { id: "owned", label: "Owned", test: b => b.owned },
+  { id: "missing", label: "Missing", test: b => !b.owned },
+  { id: "wishlist", label: "Wishlist", test: b => b.wishlist },
+  { id: "reading", label: "Reading", test: b => b.read_state === "reading" },
+  { id: "read", label: "Read", test: b => b.read_state === "read" },
+  { id: "rated", label: "Rated", test: b => b.rating > 0 },
+];
+
+const ICON = {
+  check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.2-9A5 5 0 0 1 12 5.6 5 5 0 0 1 21.2 11c-2.2 4.6-9.2 9-9.2 9Z"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9Z"/></svg>',
+  book: '<svg viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v16H6.5A2.5 2.5 0 0 0 4 21.5 2.5 2.5 0 0 0 6.5 24H20"/></svg>',
+};
+
+// ------------------------------------------------------------------ state
+
+const prefs = JSON.parse(localStorage.getItem("shelf:prefs") || "{}");
+const state = {
+  books: [],
+  series: prefs.series ?? "all",
+  status: prefs.status ?? "all",
+  sort: prefs.sort ?? "author",
+  view: prefs.view ?? "grid",
+  photos: prefs.photos ?? true,
+  q: "",
+};
+const savePrefs = () => {
+  const { series, status, sort, view, photos } = state;
+  localStorage.setItem("shelf:prefs", JSON.stringify({ series, status, sort, view, photos }));
+};
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const byId = id => state.books.find(b => b.id === id);
+const fmtYear = y => (y == null ? "" : y < 0 ? `${-y} BC` : String(y));
+const seriesVar = s => SERIES.find(x => x.id === s)?.var ?? "--muted";
+const hue = str => [...str].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+const collator = new Intl.Collator("en", { sensitivity: "base", ignorePunctuation: true });
+const lastName = a => a.split(" ").at(-1);
+const norm = s => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+// ------------------------------------------------------------------ api
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const msg = typeof err.detail === "string" ? err.detail : `Request failed (${res.status})`;
+    throw new Error(msg);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+async function patchBook(id, changes, { undoable = false, message } = {}) {
+  const before = { ...byId(id) };
+  try {
+    const updated = await api(`/api/books/${id}`, { method: "PATCH", body: changes });
+    Object.assign(byId(id), updated);
+    refresh(id);
+    if (message) {
+      const undo = undoable ? () => {
+        const revert = Object.fromEntries(Object.keys(changes).map(k => [k, before[k]]));
+        if ("owned" in changes) revert.wishlist = before.wishlist;
+        patchBook(id, revert);
+      } : null;
+      toast(message, undo);
+    }
+    return updated;
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// ------------------------------------------------------------------ rendering
+
+function coverHTML(b) {
+  const imprint = { "Penguin Classics": "Classics", "Penguin Modern Classics": "Modern Classics", "Vintage Classics": "Vintage Classics" }[b.series];
+  const img = state.photos && b.cover_url
+    ? `<img src="${esc(b.cover_url)}" alt="" loading="lazy" decoding="async" onload="this.classList.add('loaded')" onerror="this.remove()">`
+    : "";
+  return `
+    <div class="cover" data-series="${esc(b.series)}" style="--h:${hue(b.title + b.author)}">
+      <div class="cover-type" aria-hidden="true">
+        <div class="ct-art"></div>
+        <div class="ct-text">
+          <div class="ct-author">${esc(b.author)}</div>
+          <div class="ct-title">${esc(b.title)}</div>
+        </div>
+        <div class="ct-imprint">${imprint}</div>
+      </div>
+      ${img}
+    </div>`;
+}
+
+function starsHTML(rating, { size = "", label = "" } = {}) {
+  return `<div class="stars ${size}" role="radiogroup" aria-label="Rating${label ? ` for ${esc(label)}` : ""}">
+    ${[1, 2, 3, 4, 5].map(n => `<button type="button" data-rate="${n}" class="${n <= rating ? "on" : ""}" role="radio" aria-checked="${n === rating}" aria-label="${n} star${n > 1 ? "s" : ""}">${ICON.star}</button>`).join("")}
+  </div>`;
+}
+
+function bookHTML(b) {
+  const badge = b.owned
+    ? `<span class="badge owned">${ICON.check}${b.read_state === "read" ? "Read" : "Owned"}</span>`
+    : b.read_state === "reading" ? `<span class="badge reading">Reading</span>` : "";
+  return `
+    <article class="book" data-id="${b.id}" style="view-transition-name: b${b.id}">
+      ${badge}
+      <button class="book-open" type="button" aria-label="Open ${esc(b.title)}">
+        ${coverHTML(b)}
+        <div class="book-meta">
+          <div class="book-title">${esc(b.title)}</div>
+          <div class="book-author">${esc(b.author)}</div>
+          <div class="book-year">${fmtYear(b.year)}</div>
+        </div>
+      </button>
+      <div class="book-foot">
+        ${starsHTML(b.rating, { label: b.title })}
+        <div class="quick">
+          <button class="wish ${b.wishlist ? "is-wish" : ""}" data-act="wish" title="${b.wishlist ? "Remove from wishlist" : "Add to wishlist"}" aria-pressed="${b.wishlist}">${ICON.heart}</button>
+          <button class="own ${b.owned ? "is-owned" : ""}" data-act="own" title="${b.owned ? "Mark as not owned" : "Mark as owned"}" aria-pressed="${b.owned}">${b.owned ? ICON.check : ICON.plus}</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+function filtered() {
+  const q = norm(state.q.trim());
+  const status = STATUSES.find(s => s.id === state.status);
+  const list = state.books.filter(b =>
+    (state.series === "all" || b.series === state.series) &&
+    (!status.test || status.test(b)) &&
+    (!q || norm(`${b.title} ${b.author} ${b.year ?? ""}`).includes(q))
+  );
+  const cmp = {
+    author: (a, b) => collator.compare(lastName(a.author), lastName(b.author)) || (a.year ?? 0) - (b.year ?? 0),
+    title: (a, b) => collator.compare(a.title.replace(/^(the|a|an) /i, ""), b.title.replace(/^(the|a|an) /i, "")),
+    year: (a, b) => (a.year ?? 9999) - (b.year ?? 9999),
+    rating: (a, b) => b.rating - a.rating || collator.compare(a.title, b.title),
+    acquired: (a, b) => (b.acquired_at ?? "").localeCompare(a.acquired_at ?? "") || collator.compare(a.title, b.title),
+  }[state.sort];
+  return list.sort(cmp);
+}
+
+function renderStats() {
+  const all = state.books;
+  const owned = all.filter(b => b.owned);
+  const pct = all.length ? Math.round((owned.length / all.length) * 100) : 0;
+  const read = all.filter(b => b.read_state === "read").length;
+  const rated = all.filter(b => b.rating > 0);
+  const avg = rated.length ? (rated.reduce((s, b) => s + b.rating, 0) / rated.length).toFixed(1) : "—";
+  const wish = all.filter(b => b.wishlist).length;
+  const C = 2 * Math.PI * 52;
+
+  const seriesTiles = SERIES.slice(1).map(s => {
+    const inS = all.filter(b => b.series === s.id);
+    const o = inS.filter(b => b.owned).length;
+    const p = inS.length ? (o / inS.length) * 100 : 0;
+    return `
+      <button class="tile tile-series" data-series="${s.id}" aria-pressed="${state.series === s.id}" title="Show ${s.label}">
+        <div class="tile-row"><span class="tile-label"><span class="dot"></span>${s.label}</span><span class="tile-label">${Math.round(p)}%</span></div>
+        <div class="tile-value">${o}<small>/ ${inS.length}</small></div>
+        <div class="meter" style="--p:${p}%"><i></i></div>
+      </button>`;
+  }).join("");
+
+  $("#stats").innerHTML = `
+    <div class="tile tile-main">
+      <span class="tile-label">Collection</span>
+      <div class="ring">
+        <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"/><circle class="bar" cx="60" cy="60" r="52" style="stroke-dasharray:${C};stroke-dashoffset:${C * (1 - pct / 100)}"/></svg>
+        <div class="ring-label"><strong>${pct}%</strong><span>${owned.length} of ${all.length} owned</span></div>
+      </div>
+    </div>
+    ${seriesTiles}
+    <button class="tile tile-small tile-accent" data-status="wishlist" aria-pressed="${state.status === "wishlist"}"><span class="tile-label">Wishlist</span><div class="tile-value">${wish}</div></button>
+    <button class="tile tile-small" data-status="read" aria-pressed="${state.status === "read"}"><span class="tile-label">Read</span><div class="tile-value">${read}</div></button>
+    <button class="tile tile-small" data-status="rated" aria-pressed="${state.status === "rated"}"><span class="tile-label">Avg. rating</span><div class="tile-value">${avg}<small>★ · ${rated.length} rated</small></div></button>
+  `;
+
+  $("#lede").textContent = owned.length
+    ? `${owned.length} on the shelf, ${all.length - owned.length} still out there. ${read} read so far.`
+    : `${all.length} titles across Penguin Classics, Penguin Modern Classics and Vintage Classics. Mark what you own, rate what you've read.`;
+}
+
+function renderControls() {
+  const counts = Object.fromEntries(SERIES.map(s => [s.id, s.id === "all" ? state.books.length : state.books.filter(b => b.series === s.id).length]));
+  $("#series-tabs").innerHTML = SERIES.map(s =>
+    `<button role="tab" data-series="${s.id}" aria-selected="${state.series === s.id}">${s.label}<span class="count">${counts[s.id]}</span></button>`
+  ).join("");
+  $("#status-chips").innerHTML = STATUSES.map(s =>
+    `<button class="chip" data-status="${s.id}" aria-pressed="${state.status === s.id}">${s.label}</button>`
+  ).join("");
+  $("#sort").value = state.sort;
+  document.querySelectorAll(".view-toggle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
+  $("#photo-covers").checked = state.photos;
+}
+
+function renderBooks() {
+  const list = filtered();
+  const grid = $("#books");
+  grid.className = `books ${state.view}`;
+  grid.innerHTML = list.map(bookHTML).join("");
+  $("#empty").hidden = list.length > 0;
+  const owned = list.filter(b => b.owned).length;
+  $("#result-count").textContent = `${list.length} book${list.length === 1 ? "" : "s"} · ${owned} owned`;
+  observeCovers();
+}
+
+function render({ animate = false } = {}) {
+  const run = () => { renderControls(); renderStats(); renderBooks(); };
+  if (animate && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.startViewTransition(run);
+  } else run();
+}
+
+// Re-render one book in place (keeps scroll and focus), plus stats.
+function refresh(id) {
+  const b = byId(id);
+  const el = document.querySelector(`.book[data-id="${id}"]`);
+  const stillVisible = filtered().some(x => x.id === id);
+  if (el && stillVisible) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = bookHTML(b);
+    el.replaceWith(tmp.firstElementChild);
+  } else if (el && !stillVisible) {
+    el.remove();
+  }
+  renderStats();
+  renderControls();
+  const list = filtered();
+  $("#result-count").textContent = `${list.length} book${list.length === 1 ? "" : "s"} · ${list.filter(x => x.owned).length} owned`;
+  $("#empty").hidden = list.length > 0;
+  if ($("#detail").open && Number($("#detail").dataset.id) === id) renderDetail(b);
+  observeCovers();
+}
+
+// ------------------------------------------------------------------ covers
+
+const coverQueue = [];
+let coverActive = 0;
+const coverObserver = new IntersectionObserver(entries => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    coverObserver.unobserve(e.target);
+    const id = Number(e.target.dataset.id);
+    if (!coverQueue.includes(id)) coverQueue.push(id);
+  }
+  pumpCovers();
+}, { rootMargin: "400px" });
+
+function observeCovers() {
+  if (!state.photos) return;
+  document.querySelectorAll(".book").forEach(el => {
+    const b = byId(Number(el.dataset.id));
+    if (b && !b.cover_checked) coverObserver.observe(el);
+  });
+}
+
+async function pumpCovers() {
+  while (coverActive < 3 && coverQueue.length) {
+    const id = coverQueue.shift();
+    coverActive++;
+    api(`/api/books/${id}/cover`, { method: "POST" })
+      .then(updated => {
+        const b = byId(id);
+        if (!b || !updated.cover_checked) return;
+        Object.assign(b, updated);
+        if (updated.cover_url) {
+          document.querySelectorAll(`.book[data-id="${id}"] .cover, #detail[data-id="${id}"] .cover`).forEach(c => {
+            if (c.querySelector("img")) return;
+            c.insertAdjacentHTML("beforeend", `<img src="${esc(updated.cover_url)}" alt="" decoding="async" onload="this.classList.add('loaded')" onerror="this.remove()">`);
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => { coverActive--; pumpCovers(); });
+  }
+}
+
+// ------------------------------------------------------------------ detail
+
+function renderDetail(b) {
+  const d = $("#detail");
+  d.dataset.id = b.id;
+  const acquired = b.acquired_at ? new Date(b.acquired_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : null;
+  const notes = $("#notes")?.matches(":focus") ? $("#notes").value : b.notes; // don't clobber typing
+  $("#detail-body").innerHTML = `
+    <div class="detail-side">
+      ${coverHTML(b)}
+    </div>
+    <div class="detail-main">
+      <div>
+        <span class="pill" style="--c:var(${seriesVar(b.series)})"><span class="dot"></span>${esc(b.series)}${b.year != null ? ` · ${fmtYear(b.year)}` : ""}</span>
+        <h2 style="margin-top:.9rem">${esc(b.title)}</h2>
+        <p class="by">${esc(b.author)}</p>
+      </div>
+
+      <div class="toggles">
+        <label class="toggle-card"><span><strong>In my collection</strong><small>${acquired ? `Since ${acquired}` : "Not yet"}</small></span><input class="switch" type="checkbox" data-field="owned" ${b.owned ? "checked" : ""}></label>
+        <label class="toggle-card"><span><strong>Wishlist</strong><small>Keep an eye out</small></span><input class="switch" type="checkbox" data-field="wishlist" ${b.wishlist ? "checked" : ""}></label>
+      </div>
+
+      <div>
+        <div class="field-label">Reading</div>
+        <div class="segmented" role="tablist">
+          ${["unread", "reading", "read"].map(s => `<button type="button" data-read="${s}" aria-selected="${b.read_state === s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
+        </div>
+      </div>
+
+      <div>
+        <div class="field-label">Your rating</div>
+        ${starsHTML(b.rating, { size: "lg", label: b.title })}
+      </div>
+
+      <div>
+        <div class="field-label">Notes <span class="saved-hint" id="saved-hint">Saved</span></div>
+        <textarea id="notes" placeholder="Edition, where you found it, what you thought…">${esc(notes)}</textarea>
+      </div>
+
+      <details class="edit">
+        <summary>Edit details</summary>
+        <form class="form" id="edit-form">
+          <label>Title<input name="title" value="${esc(b.title)}" required></label>
+          <label>Author<input name="author" value="${esc(b.author)}" required></label>
+          <div class="form-row">
+            <label>Series<select name="series">${SERIES.slice(1).map(s => `<option ${s.id === b.series ? "selected" : ""}>${s.id}</option>`).join("")}</select></label>
+            <label>Year<input name="year" type="number" value="${b.year ?? ""}"></label>
+          </div>
+          <button class="btn btn-ghost" type="submit">Save details</button>
+        </form>
+      </details>
+
+      <div class="detail-actions">
+        <span class="meta-line">${b.custom ? "Added by you" : "From the starter list"}</span>
+        <button class="btn btn-danger" type="button" id="delete-book">Remove from list</button>
+      </div>
+    </div>`;
+
+  if (state.photos && !b.cover_checked) { coverQueue.unshift(b.id); pumpCovers(); }
+}
+
+function openDetail(id) {
+  renderDetail(byId(id));
+  $("#detail").showModal();
+}
+
+let notesTimer;
+$("#detail").addEventListener("input", e => {
+  if (e.target.id !== "notes") return;
+  clearTimeout(notesTimer);
+  const id = Number($("#detail").dataset.id);
+  const value = e.target.value;
+  notesTimer = setTimeout(async () => {
+    const updated = await api(`/api/books/${id}`, { method: "PATCH", body: { notes: value } }).catch(err => toast(err.message));
+    if (!updated) return;
+    Object.assign(byId(id), updated);
+    const hint = $("#saved-hint");
+    hint?.classList.add("show");
+    setTimeout(() => hint?.classList.remove("show"), 1200);
+  }, 500);
+});
+
+$("#detail").addEventListener("change", e => {
+  const id = Number($("#detail").dataset.id);
+  const field = e.target.dataset.field;
+  if (field) patchBook(id, { [field]: e.target.checked });
+});
+
+$("#detail").addEventListener("click", async e => {
+  const id = Number($("#detail").dataset.id);
+  const b = byId(id);
+  const rate = e.target.closest("[data-rate]");
+  const read = e.target.closest("[data-read]");
+  if (rate) {
+    const n = Number(rate.dataset.rate);
+    patchBook(id, { rating: n === b.rating ? 0 : n });
+  } else if (read) {
+    patchBook(id, { read_state: read.dataset.read });
+  } else if (e.target.closest("#delete-book")) {
+    if (!confirm(`Remove “${b.title}” from your list? Your rating and notes for it will be lost.`)) return;
+    await api(`/api/books/${id}`, { method: "DELETE" }).catch(err => toast(err.message));
+    state.books = state.books.filter(x => x.id !== id);
+    $("#detail").close();
+    render();
+    toast(`Removed “${b.title}”`);
+  }
+});
+
+$("#detail").addEventListener("submit", e => {
+  if (e.target.id !== "edit-form") return;
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const id = Number($("#detail").dataset.id);
+  patchBook(id, {
+    title: f.get("title").trim(),
+    author: f.get("author").trim(),
+    series: f.get("series"),
+    year: f.get("year") === "" ? null : Number(f.get("year")),
+  }, { message: "Details saved" }).then(() => render());
+});
+
+// Close dialogs on backdrop click.
+document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e => { if (e.target === d) d.close(); }));
+
+// ------------------------------------------------------------------ events
+
+$("#books").addEventListener("click", e => {
+  const card = e.target.closest(".book");
+  if (!card) return;
+  const id = Number(card.dataset.id);
+  const b = byId(id);
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  const rate = e.target.closest("[data-rate]");
+  if (act === "own") {
+    patchBook(id, { owned: !b.owned }, { undoable: true, message: b.owned ? `“${b.title}” marked as not owned` : `Added “${b.title}” to your collection` });
+  } else if (act === "wish") {
+    patchBook(id, { wishlist: !b.wishlist }, { undoable: true, message: b.wishlist ? "Removed from wishlist" : "Added to wishlist" });
+  } else if (rate) {
+    const n = Number(rate.dataset.rate);
+    patchBook(id, { rating: n === b.rating ? 0 : n });
+  } else if (e.target.closest(".book-open")) {
+    openDetail(id);
+  }
+});
+
+function setFilter(key, value) {
+  if (state[key] === value) return;
+  state[key] = value;
+  savePrefs();
+  render({ animate: true });
+}
+
+$("#series-tabs").addEventListener("click", e => { const b = e.target.closest("[data-series]"); if (b) setFilter("series", b.dataset.series); });
+$("#status-chips").addEventListener("click", e => { const b = e.target.closest("[data-status]"); if (b) setFilter("status", b.dataset.status); });
+$("#stats").addEventListener("click", e => {
+  const s = e.target.closest("[data-series]");
+  const st = e.target.closest("[data-status]");
+  if (s) setFilter("series", state.series === s.dataset.series ? "all" : s.dataset.series);
+  if (st) setFilter("status", state.status === st.dataset.status ? "all" : st.dataset.status);
+  if (s || st) document.querySelector(".controls").scrollIntoView({ behavior: "smooth" });
+});
+$("#sort").addEventListener("change", e => setFilter("sort", e.target.value));
+document.querySelector(".view-toggle").addEventListener("click", e => { const b = e.target.closest("[data-view]"); if (b) setFilter("view", b.dataset.view); });
+$("#photo-covers").addEventListener("change", e => { state.photos = e.target.checked; savePrefs(); render(); });
+
+let searchTimer;
+$("#search").addEventListener("input", e => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { state.q = e.target.value; renderBooks(); }, 120);
+});
+
+document.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) {
+    e.preventDefault();
+    $("#search").focus();
+    $("#search").select();
+  } else if (e.key === "Escape" && document.activeElement === $("#search")) {
+    $("#search").value = ""; state.q = ""; renderBooks(); $("#search").blur();
+  }
+});
+
+// theme: system → light → dark → system
+const themeOrder = ["system", "light", "dark"];
+const applyTheme = t => { t === "system" ? delete document.documentElement.dataset.theme : (document.documentElement.dataset.theme = t); };
+applyTheme(localStorage.getItem("shelf:theme") || "system");
+$("#theme-toggle").addEventListener("click", () => {
+  const cur = localStorage.getItem("shelf:theme") || "system";
+  const next = themeOrder[(themeOrder.indexOf(cur) + 1) % 3];
+  localStorage.setItem("shelf:theme", next);
+  const swap = () => applyTheme(next);
+  document.startViewTransition ? document.startViewTransition(swap) : swap();
+  toast(`Theme: ${next}`);
+});
+
+// add book
+$("#add-btn").addEventListener("click", () => {
+  $("#add-form").reset();
+  if (state.series !== "all") $("#add-form").series.value = state.series;
+  $("#add-dialog").showModal();
+});
+$("#add-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    let book = await api("/api/books", {
+      method: "POST",
+      body: { title: f.get("title"), author: f.get("author"), series: f.get("series"), year: f.get("year") ? Number(f.get("year")) : null },
+    });
+    if (f.get("owned")) book = await api(`/api/books/${book.id}`, { method: "PATCH", body: { owned: true } });
+    state.books.push(book);
+    $("#add-dialog").close();
+    render();
+    toast(`Added “${book.title}”`);
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+// export / import
+$("#export-btn").addEventListener("click", async () => {
+  const data = await api("/api/export");
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `shelf-backup-${new Date().toISOString().slice(0, 10)}.json` });
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(`Exported ${data.books.length} books`);
+});
+$("#import-file").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const res = await api("/api/import", { method: "POST", body: data.books ?? data });
+    state.books = await api("/api/books");
+    render();
+    toast(`Imported ${res.imported} books`);
+  } catch (err) {
+    toast(`Import failed: ${err.message}`);
+  }
+  e.target.value = "";
+});
+
+// ------------------------------------------------------------------ toast
+
+let toastTimer;
+function toast(msg, undo) {
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ""}`;
+  if (undo) t.querySelector("button").onclick = () => { undo(); t.classList.remove("show"); };
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), undo ? 5000 : 2600);
+}
+
+// ------------------------------------------------------------------ boot
+
+$("#books").innerHTML = Array.from({ length: 12 }, () => '<div class="skeleton"></div>').join("");
+api("/api/books")
+  .then(books => { state.books = books; render(); })
+  .catch(err => { $("#lede").textContent = `Couldn't load your shelf: ${err.message}`; $("#books").innerHTML = ""; });

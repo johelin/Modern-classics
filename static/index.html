@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shelf — Classics collection</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='5' y='4' width='6' height='24' rx='1.5' fill='%23e8572a'/><rect x='13' y='7' width='6' height='21' rx='1.5' fill='%23222'/><rect x='21' y='5' width='6' height='23' rx='1.5' transform='rotate(8 24 16)' fill='%23999'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Shelf home">
+      <span class="spines" aria-hidden="true"><i></i><i></i><i></i></span>
+      Shelf
+    </a>
+
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" placeholder="Search title or author" autocomplete="off" spellcheck="false">
+      <kbd>⌘K</kbd>
+    </label>
+
+    <div class="topbar-actions">
+      <button class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle theme">
+        <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></svg>
+      </button>
+      <button class="btn btn-primary" id="add-btn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        Add book
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Penguin · Modern · Vintage</p>
+      <h1>Every classic, <em>accounted&nbsp;for.</em></h1>
+      <p class="lede" id="lede">Loading your shelf…</p>
+    </section>
+
+    <section class="bento" id="stats" aria-label="Collection statistics"></section>
+
+    <section class="controls" aria-label="Filters">
+      <div class="segmented" id="series-tabs" role="tablist"></div>
+      <div class="controls-row">
+        <div class="chips" id="status-chips"></div>
+        <div class="controls-right">
+          <label class="select">
+            <span>Sort</span>
+            <select id="sort">
+              <option value="author">Author</option>
+              <option value="title">Title</option>
+              <option value="year">Year</option>
+              <option value="rating">Rating</option>
+              <option value="acquired">Recently acquired</option>
+            </select>
+          </label>
+          <div class="view-toggle" role="group" aria-label="Layout">
+            <button data-view="grid" title="Grid" aria-label="Grid view"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
+            <button data-view="list" title="List" aria-label="List view"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <p class="result-count" id="result-count" aria-live="polite"></p>
+    </section>
+
+    <section id="books" class="books grid" aria-label="Books"></section>
+
+    <div class="empty" id="empty" hidden>
+      <p class="empty-title">Nothing on this shelf.</p>
+      <p>Try a different filter, or add the book yourself.</p>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <button class="link-btn" id="export-btn">Export backup</button>
+      <span aria-hidden="true">·</span>
+      <label class="link-btn">Import backup<input type="file" id="import-file" accept="application/json" hidden></label>
+      <span aria-hidden="true">·</span>
+      <label class="switch-inline"><input type="checkbox" id="photo-covers"> Photo covers</label>
+    </div>
+    <p>Personal collection tracker. Cover images from Open Library.</p>
+  </footer>
+
+  <!-- Book detail -->
+  <dialog id="detail" class="sheet">
+    <form method="dialog" class="sheet-close"><button aria-label="Close">✕</button></form>
+    <div class="detail" id="detail-body"></div>
+  </dialog>
+
+  <!-- Add book -->
+  <dialog id="add-dialog" class="sheet sheet-sm">
+    <form method="dialog" class="sheet-close"><button aria-label="Close">✕</button></form>
+    <form id="add-form" class="form">
+      <h2>Add a book</h2>
+      <p class="muted">For titles not in the starter list.</p>
+      <label>Title<input name="title" required maxlength="300"></label>
+      <label>Author<input name="author" required maxlength="200"></label>
+      <div class="form-row">
+        <label>Series
+          <select name="series">
+            <option>Penguin Classics</option>
+            <option>Penguin Modern Classics</option>
+            <option>Vintage Classics</option>
+          </select>
+        </label>
+        <label>Year<input name="year" type="number" inputmode="numeric" placeholder="1925"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="owned"> I own this</label>
+      <button class="btn btn-primary btn-block" type="submit">Add to shelf</button>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>
