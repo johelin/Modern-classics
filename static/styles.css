@@ -483,6 +483,32 @@
   details.edit .form { padding: 0; }
   .muted { color: var(--muted); }
 
+  /* ---------- cover picker ---------- */
+  .covers-sheet { width: min(980px, 100% - 2rem); overflow-y: auto; overscroll-behavior: contain; }
+  .covers { display: flex; flex-direction: column; gap: 1.25rem; padding: 2rem; }
+  .covers h2 { font-family: var(--font-serif); font-size: 2.2rem; line-height: 1; padding-right: 2.5rem; }
+  .covers h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .12em; margin-bottom: .8rem; }
+  .covers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 1.1rem .9rem; }
+  .cover-option { display: flex; flex-direction: column; gap: .45rem; text-align: left; min-width: 0; }
+  .cover-option-img {
+    display: block; aspect-ratio: 2 / 3; border-radius: 4px 8px 8px 4px; overflow: hidden;
+    background: var(--bg-2); box-shadow: 0 12px 24px -14px oklch(0% 0 0 / .5);
+    transition: transform .35s var(--spring), box-shadow .3s;
+  }
+  .cover-option-img:has(img:not(.loaded)) {
+    background: linear-gradient(100deg, var(--bg-2) 30%, var(--line) 50%, var(--bg-2) 70%) 0 0 / 300% 100%;
+    animation: cover-shimmer 1.4s linear infinite;
+  }
+  @keyframes cover-shimmer { to { background-position: -150% 0; } }
+  @media (prefers-reduced-motion: reduce) { .cover-option-img { animation: none !important; } }
+  .cover-option img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .4s; }
+  .cover-option img.loaded { opacity: 1; }
+  .cover-option:hover .cover-option-img { transform: translateY(-4px); box-shadow: 0 20px 30px -14px oklch(0% 0 0 / .55); }
+  .cover-option[aria-pressed="true"] .cover-option-img { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .cover-option small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cover-option[aria-pressed="true"] small { color: var(--text); }
+  .covers-actions { display: flex; justify-content: flex-end; }
+
   /* ---------- goodreads import ---------- */
   .sheet-md { width: min(640px, 100% - 2rem); }
   .gr { gap: 1rem; }
