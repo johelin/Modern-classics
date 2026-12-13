@@ -22,8 +22,9 @@
 
     <label class="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="search" type="search" placeholder="Search title or author" autocomplete="off" spellcheck="false">
+      <input id="search" type="search" role="combobox" aria-expanded="false" aria-controls="suggest" aria-autocomplete="list" placeholder="Search title or author" autocomplete="off" spellcheck="false">
       <kbd>⌘K</kbd>
+      <ul class="suggest" id="suggest" role="listbox" hidden></ul>
     </label>
 
     <div class="topbar-actions">
@@ -62,6 +63,7 @@
               <option value="rating">Rating</option>
               <option value="acquired">Recently acquired</option>
             </select>
+            <button type="button" id="sort-dir" class="sort-dir"></button>
           </label>
           <div class="view-toggle" role="group" aria-label="Layout">
             <button data-view="grid" title="Grid" aria-label="Grid view"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
