@@ -446,6 +446,7 @@ function renderDetail(b) {
 
 function openDetail(id) {
   renderDetail(byId(id));
+  rememberScroll();
   $("#detail").showModal();
 }
 
@@ -513,6 +514,17 @@ $("#detail").addEventListener("submit", e => {
     year: f.get("year") === "" ? null : Number(f.get("year")),
   }, { message: "Details saved" }).then(() => render());
 });
+
+// Keep the page where it was when a dialog closes (re-renders and focus changes
+// otherwise make the list jump up).
+let savedScrollY = 0;
+function rememberScroll() { savedScrollY = window.scrollY; }
+function restoreScroll() {
+  const y = savedScrollY;
+  window.scrollTo({ top: y, behavior: "instant" });
+  requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
+}
+document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", restoreScroll));
 
 // Close dialogs on backdrop click.
 document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e => { if (e.target === d) d.close(); }));
@@ -785,6 +797,7 @@ async function openCoverPicker(b) {
   const body = $("#covers-body");
   body.dataset.id = b.id;
   body.innerHTML = `<h2>Choose a cover</h2><p class="muted">Finding every edition of <em>${esc(b.title)}</em> on Open Library…</p>`;
+  rememberScroll();
   $("#covers-dialog").showModal();
   let data;
   try {
