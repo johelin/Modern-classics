@@ -1,21 +1,72 @@
 # Shelf
 
-A personal tracker for Penguin Classics, Penguin Modern Classics and Vintage Classics.
-Mark what you own, keep a wishlist, track reading and rate each book.
+A tracker for your Penguin Classics, Penguin Modern Classics and Vintage Classics.
+Tick off the books you own, keep a wishlist, track what you've read and rate each book.
 
-## Run
+## Try it out
+
+You only need to do steps 1 to 3 once. It takes about 5 minutes.
+
+**1. Install Docker Desktop.**
+Download it from <https://www.docker.com/products/docker-desktop/>, install it and open it.
+Leave it running in the background while you use Shelf.
+
+**2. Download Shelf.**
+On this page, click the green **Code** button, then **Download ZIP**. Unzip the file.
+You get a folder called `Modern-classics-main`.
+
+**3. Start Shelf.**
+Open a terminal in that folder:
+
+- **Mac:** open the **Terminal** app, type `cd ` (with a space after it), drag the
+  `Modern-classics-main` folder into the Terminal window and press Enter.
+- **Windows:** open the `Modern-classics-main` folder, click the address bar at the top,
+  type `powershell` and press Enter.
+
+Then type this and press Enter:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
-Open http://localhost:8080. The app only listens on localhost.
+The first time, this takes a minute or two.
 
-Your data lives in the `shelf-data` Docker volume, so it survives rebuilds.
-Use **Export backup** in the footer to save a JSON copy; **Import backup** restores it.
-`docker compose down -v` deletes the volume and everything in it.
+**4. Open Shelf.** Go to <http://localhost:8080> in your browser. That's it! 🎉
 
-## Notes
+Shelf runs only on your own computer: nobody else can see your shelf, and it works
+without an account.
+
+### Using Shelf
+
+- Click **+** under a book to mark it as yours, or ♡ to put it on your wishlist.
+- Click the stars to rate a book. Click the same star again to clear the rating.
+- Click a cover to open the book: mark it as read, write notes, or edit its details.
+- Missing a book? Use **Add book** at the top.
+- Search with the box at the top, or press `/` to jump to it.
+- Your shelf is saved automatically. **Export backup** at the bottom of the page saves a
+  copy to a file, and **Import backup** brings it back.
+
+### Stopping, starting and updating
+
+Open a terminal in the folder again (step 3), then:
+
+| To… | Type |
+|---|---|
+| Stop Shelf | `docker compose down` |
+| Start it again | `docker compose up -d` |
+| Get the newest version | Download the ZIP again (step 2), open a terminal in the new folder, and type `docker compose up -d --build` |
+
+Your shelf is kept when you stop, restart or update. Only `docker compose down -v`
+deletes it, so export a backup first if you ever use that.
+
+## Feedback and ideas
+
+Found something broken, or have an idea? I'd love to hear it!
+[Open a new issue](https://github.com/johelin/Modern-classics/issues/new/choose) and pick **💡 Suggestion** or
+**🐞 Something's broken**. You need a free GitHub account to post.
+You can also browse [what others have suggested](https://github.com/johelin/Modern-classics/issues) and add a 👍 or a comment.
+
+## More details
 
 - The starter list (`books_seed.py`) is a selection of well-known titles in each series,
   not the full publisher catalogue. Add missing books with **Add book**, or add them to
@@ -23,7 +74,10 @@ Use **Export backup** in the footer to save a JSON copy; **Import backup** resto
   existing data.
 - Covers come from Open Library, preferring a Penguin or Vintage edition. Books without
   one get a generated cover in the series' style. Turn photo covers off in the footer.
-- Shortcuts: `⌘K` or `/` to search, `Esc` to clear.
+- Your data lives in the `shelf-data` Docker volume, so it survives rebuilds.
+- Shortcuts: `⌘K` / `Ctrl+K` or `/` to search, `Esc` to clear.
+- Developers can also use `git clone` instead of the ZIP, and `git pull` followed by
+  `docker compose up -d --build` to update.
 
 ## Development
 
@@ -74,5 +128,8 @@ Code to run him, or use **Run now** on his scheduled task page.
    bumps the version (patch for a bug, minor for a feature) and opens a pull request. He
    replies with the link in the proposal's thread, and for a feature in the request's thread too.
 5. The owner reviews and merges the pull request. The agents never merge.
+
+The agents read only the owner's Slack channels, never GitHub issues or pull requests.
+To act on a suggestion from an issue, the owner posts it in `#feature-beature`.
 
 Manage the scheduled tasks at <https://claude.ai/code/routines>.
