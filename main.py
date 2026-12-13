@@ -168,6 +168,8 @@ def init_db() -> None:
 
 def row_to_dict(row: sqlite3.Row) -> dict:
     d = dict(row)
+    # The rating column has INTEGER affinity, so SQLite stores 4.25 as REAL
+    # and 4.0 as 4; both come back as plain numbers.
     for key in ("owned", "wishlist", "cover_checked", "custom"):
         d[key] = bool(d[key])
     return d
@@ -216,7 +218,8 @@ class BookPatch(BaseModel):
     owned: bool | None = None
     wishlist: bool | None = None
     read_state: ReadState | None = None
-    rating: int | None = Field(default=None, ge=0, le=5)
+    # Quarter stars: 0 (not rated) to 5 in steps of 0.25, e.g. 4.25.
+    rating: float | None = Field(default=None, ge=0, le=5, multiple_of=0.25)
     notes: str | None = Field(default=None, max_length=10_000)
     language: Language | None = None  # explicit null clears the tag
 
@@ -231,7 +234,7 @@ class ImportItem(BaseModel):
     owned: bool = False
     wishlist: bool = False
     read_state: ReadState = "unread"
-    rating: int = Field(default=0, ge=0, le=5)
+    rating: float = Field(default=0, ge=0, le=5, multiple_of=0.25)
     notes: str = ""
     language: Language | None = None
     acquired_at: str | None = None

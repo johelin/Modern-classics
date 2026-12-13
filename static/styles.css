@@ -333,7 +333,7 @@
     .books.list .book-meta { grid-template-columns: 1fr; gap: 0; }
     .books.list .book-year { display: none; }
     .books.list .book-open { padding-right: 150px; }
-    .books.list .stars { display: none; }
+    .books.list .rating { display: none; }
   }
 
   /* ---------- generated covers ---------- */
@@ -387,15 +387,25 @@
   .cover[data-series="Vintage Classics"] .ct-imprint { order: 3; position: absolute; bottom: 3%; left: 0; right: 0; text-align: center; }
 
   /* ---------- stars ---------- */
-  .stars { display: inline-flex; gap: 1px; }
-  .stars button { width: 18px; height: 18px; color: var(--line-2); transition: transform .3s var(--spring), color .15s; }
-  .stars button svg { width: 100%; height: 100%; fill: currentColor; stroke: none; }
-  .stars button.on { color: var(--star); }
-  .stars:hover button { color: var(--star); }
-  .stars button:hover ~ button { color: var(--line-2); }
-  .stars button:hover { transform: scale(1.2); }
-  .stars.lg button { width: 28px; height: 28px; }
+  /* Five stars side by side; the gold row is clipped to --r / 5 of the width,
+     so quarter ratings show as quarter-filled stars. */
+  .rating { display: inline-flex; align-items: center; gap: .4rem; }
+  .stars {
+    --size: 18px;
+    position: relative; display: inline-block; flex: none;
+    width: calc(var(--size) * 5); height: var(--size);
+    cursor: pointer; touch-action: manipulation; border-radius: 4px;
+  }
+  .stars.lg { --size: 30px; }
+  .stars-row { position: absolute; top: 0; bottom: 0; left: 0; display: flex; overflow: hidden; pointer-events: none; }
+  .stars-row svg { width: var(--size); height: var(--size); flex: none; padding: 1.5px; fill: currentColor; stroke: none; }
+  .stars-empty { width: 100%; color: var(--line-2); }
+  .stars-full { width: calc(var(--r, 0) * 20%); color: var(--star); transition: width .12s var(--ease); }
+  .stars:hover .stars-full { filter: brightness(1.08); }
   .stars.readonly { pointer-events: none; }
+  .rating-value { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 2.4em; }
+  .rating-value:empty { display: none; }
+  .stars.lg + .rating-value { font-size: 1rem; color: var(--text); }
 
   /* ---------- dialogs ---------- */
   .sheet {
