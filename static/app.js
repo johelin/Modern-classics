@@ -110,11 +110,82 @@ function coverHTML(b) {
     </div>`;
 }
 
+// Ratings go from 0 (not rated) to 5 in quarter stars: 4.25, 3.5, 4.75…
+const RATING_STEP = 0.25;
+const fmtRating = r => (r ? String(+Number(r).toFixed(2)) : "");
+const STAR_ROW = '<svg viewBox="2 2 20 20"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9Z"/></svg>'.repeat(5);
+
 function starsHTML(rating, { size = "", label = "" } = {}) {
-  return `<div class="stars ${size}" role="radiogroup" aria-label="Rating${label ? ` for ${esc(label)}` : ""}">
-    ${[1, 2, 3, 4, 5].map(n => `<button type="button" data-rate="${n}" class="${n <= rating ? "on" : ""}" role="radio" aria-checked="${n === rating}" aria-label="${n} star${n > 1 ? "s" : ""}">${ICON.star}</button>`).join("")}
-  </div>`;
+  const text = rating ? `${fmtRating(rating)} out of 5` : "Not rated";
+  return `<span class="rating"><span class="stars ${size}" data-stars data-rating="${rating}" style="--r:${rating}"
+      role="slider" tabindex="0" aria-label="Rating${label ? ` for ${esc(label)}` : ""}"
+      aria-valuemin="0" aria-valuemax="5" aria-valuenow="${rating}" aria-valuetext="${text}"
+      title="${rating ? `${fmtRating(rating)} / 5 · ` : ""}Click part of a star to rate in quarters">
+      <span class="stars-row stars-empty" aria-hidden="true">${STAR_ROW}</span>
+      <span class="stars-row stars-full" aria-hidden="true">${STAR_ROW}</span>
+    </span><span class="rating-value">${fmtRating(rating)}</span></span>`;
 }
+
+// The rating under the pointer: each star is split into quarters.
+function ratingAt(starsEl, clientX) {
+  const rect = starsEl.getBoundingClientRect();
+  const quarters = Math.ceil(((clientX - rect.left) / rect.width) * 5 / RATING_STEP);
+  return Math.min(5, Math.max(RATING_STEP, quarters * RATING_STEP));
+}
+
+function showRating(starsEl, value) {
+  starsEl.style.setProperty("--r", value);
+  const label = starsEl.parentElement.querySelector(".rating-value");
+  if (label) label.textContent = fmtRating(value);
+}
+
+const bookIdFor = el => Number(el.closest(".book")?.dataset.id ?? $("#detail").dataset.id);
+
+// Clicking the current rating again clears it.
+function rateFromClick(starsEl, e) {
+  const id = bookIdFor(starsEl);
+  const value = ratingAt(starsEl, e.clientX);
+  patchBook(id, { rating: value === byId(id).rating ? 0 : value });
+}
+
+// Hover preview.
+document.addEventListener("pointermove", e => {
+  const s = e.target.closest?.("[data-stars]");
+  if (s && e.pointerType !== "touch") showRating(s, ratingAt(s, e.clientX));
+});
+document.addEventListener("pointerout", e => {
+  const s = e.target.closest?.("[data-stars]");
+  if (s && !s.contains(e.relatedTarget)) showRating(s, Number(s.dataset.rating));
+});
+
+// Keyboard: arrows move a quarter star, Home/Delete clear, End gives 5.
+const pendingRatings = new Map();
+document.addEventListener("keydown", e => {
+  const s = e.target.closest?.("[data-stars]");
+  if (!s) return;
+  const current = Number(s.style.getPropertyValue("--r")) || 0;
+  const next = {
+    ArrowRight: current + RATING_STEP, ArrowUp: current + RATING_STEP,
+    ArrowLeft: current - RATING_STEP, ArrowDown: current - RATING_STEP,
+    Home: 0, Delete: 0, Backspace: 0, End: 5,
+  }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const value = Math.min(5, Math.max(0, next));
+  showRating(s, value);
+  s.setAttribute("aria-valuenow", value);
+  s.setAttribute("aria-valuetext", value ? `${fmtRating(value)} out of 5` : "Not rated");
+  const id = bookIdFor(s);
+  const inDetail = !!s.closest("#detail");
+  clearTimeout(pendingRatings.get(id));
+  pendingRatings.set(id, setTimeout(async () => {
+    pendingRatings.delete(id);
+    await patchBook(id, { rating: value });
+    // The re-render replaced the element; keep keyboard focus on the stars.
+    (inDetail ? $("#detail [data-stars]") : document.querySelector(`.book[data-id="${id}"] [data-stars]`))?.focus();
+  }, 450));
+}, true);
 
 const LANGUAGES = [{ id: "sv", label: "Swedish" }, { id: "en", label: "English" }];
 const languageLabel = id => LANGUAGES.find(l => l.id === id)?.label;
@@ -170,7 +241,7 @@ function renderStats() {
   const pct = all.length ? Math.round((owned.length / all.length) * 100) : 0;
   const read = all.filter(b => b.read_state === "read").length;
   const rated = all.filter(b => b.rating > 0);
-  const avg = rated.length ? (rated.reduce((s, b) => s + b.rating, 0) / rated.length).toFixed(1) : "—";
+  const avg = rated.length ? String(+(rated.reduce((s, b) => s + b.rating, 0) / rated.length).toFixed(2)) : "—";
   const wish = all.filter(b => b.wishlist).length;
   const C = 2 * Math.PI * 52;
 
@@ -402,15 +473,14 @@ $("#detail").addEventListener("change", e => {
 $("#detail").addEventListener("click", async e => {
   const id = Number($("#detail").dataset.id);
   const b = byId(id);
-  const rate = e.target.closest("[data-rate]");
+  const stars = e.target.closest("[data-stars]");
   const read = e.target.closest("[data-read]");
   const lang = e.target.closest("[data-lang]");
   if (lang) {
     // Clicking the selected language again clears the tag.
     patchBook(id, { language: lang.dataset.lang === b.language ? null : lang.dataset.lang });
-  } else if (rate) {
-    const n = Number(rate.dataset.rate);
-    patchBook(id, { rating: n === b.rating ? 0 : n });
+  } else if (stars) {
+    rateFromClick(stars, e);
   } else if (read) {
     patchBook(id, { read_state: read.dataset.read });
   } else if (e.target.closest("#delete-book")) {
@@ -452,14 +522,13 @@ $("#books").addEventListener("click", e => {
   const id = Number(card.dataset.id);
   const b = byId(id);
   const act = e.target.closest("[data-act]")?.dataset.act;
-  const rate = e.target.closest("[data-rate]");
+  const stars = e.target.closest("[data-stars]");
   if (act === "own") {
     patchBook(id, { owned: !b.owned }, { undoable: true, message: b.owned ? `“${b.title}” marked as not owned` : `Added “${b.title}” to your collection` });
   } else if (act === "wish") {
     patchBook(id, { wishlist: !b.wishlist }, { undoable: true, message: b.wishlist ? "Removed from wishlist" : "Added to wishlist" });
-  } else if (rate) {
-    const n = Number(rate.dataset.rate);
-    patchBook(id, { rating: n === b.rating ? 0 : n });
+  } else if (stars) {
+    rateFromClick(stars, e);
   } else if (e.target.closest(".book-open")) {
     openDetail(id);
   }

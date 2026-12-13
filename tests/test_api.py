@@ -289,3 +289,36 @@ def test_patch_null_is_rejected_and_book_unchanged(client, field):
 def test_patch_null_year_is_allowed(client):
     book = first_book(client)
     assert client.patch(f"/api/books/{book['id']}", json={"year": None}).status_code == 200
+
+
+@pytest.mark.parametrize("rating", [0, 0.25, 2.5, 3.75, 4.25, 5])
+def test_quarter_star_ratings_are_accepted(client, rating):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={"rating": rating})
+    assert r.status_code == 200
+    assert r.json()["rating"] == rating
+    again = next(b for b in client.get("/api/books").json() if b["id"] == book["id"])
+    assert again["rating"] == rating
+
+
+@pytest.mark.parametrize("rating", [4.3, 0.1, 5.25, 5.5, -0.25])
+def test_ratings_off_the_quarter_scale_are_rejected(client, rating):
+    book = first_book(client)
+    assert client.patch(f"/api/books/{book['id']}", json={"rating": rating}).status_code == 422
+
+
+def test_quarter_ratings_survive_export_and_import(client):
+    book = first_book(client)
+    client.patch(f"/api/books/{book['id']}", json={"rating": 4.75})
+    exported = client.get("/api/export").json()["books"]
+    assert [b["rating"] for b in exported] == [4.75]
+    client.patch(f"/api/books/{book['id']}", json={"rating": 0})
+    assert client.post("/api/import", json=exported).status_code == 200
+    restored = next(b for b in client.get("/api/books").json() if b["id"] == book["id"])
+    assert restored["rating"] == 4.75
+
+
+def test_import_rejects_rating_off_the_quarter_scale(client):
+    book = first_book(client)
+    item = {"title": book["title"], "author": book["author"], "series": book["series"]}
+    assert client.post("/api/import", json=[{**item, "rating": 3.3}]).status_code == 422
