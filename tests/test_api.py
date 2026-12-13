@@ -162,3 +162,19 @@ def test_cover_lookup_prefers_publisher_edition(client, monkeypatch):
     r = client.post(f"/api/books/{book['id']}/cover").json()
     assert r["cover_checked"] is True
     assert r["cover_url"] == "https://covers.openlibrary.org/b/id/42-L.jpg"
+
+
+def test_whitespace_only_title_or_author_is_rejected(client):
+    base = {"title": "T", "author": "A", "series": "Penguin Classics"}
+    assert client.post("/api/books", json={**base, "title": "   "}).status_code == 422
+    assert client.post("/api/books", json={**base, "author": "\t "}).status_code == 422
+    book = first_book(client)
+    assert client.patch(f"/api/books/{book['id']}", json={"title": "  "}).status_code == 422
+
+
+def test_patch_strips_title_and_author(client):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={"title": " x ", "author": " y "})
+    assert r.status_code == 200
+    assert r.json()["title"] == "x"
+    assert r.json()["author"] == "y"

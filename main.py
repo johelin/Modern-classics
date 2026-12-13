@@ -18,7 +18,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from books_seed import SEED_BOOKS
 
@@ -100,11 +100,18 @@ def get_book(conn: sqlite3.Connection, book_id: int) -> dict:
 # ---------------------------------------------------------------- models
 
 
+def _strip(value):
+    return value.strip() if isinstance(value, str) else value
+
+
 class BookIn(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     author: str = Field(min_length=1, max_length=200)
     series: Series
     year: int | None = None
+
+    # Strip before the length checks so whitespace-only values are rejected.
+    _strip_text = field_validator("title", "author", mode="before")(_strip)
 
 
 class BookPatch(BaseModel):
@@ -117,6 +124,8 @@ class BookPatch(BaseModel):
     read_state: ReadState | None = None
     rating: int | None = Field(default=None, ge=0, le=5)
     notes: str | None = Field(default=None, max_length=10_000)
+
+    _strip_text = field_validator("title", "author", mode="before")(_strip)
 
 
 class ImportItem(BaseModel):
