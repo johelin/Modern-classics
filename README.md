@@ -43,8 +43,10 @@ without an account.
 - Click a cover to open the book: mark it as read, write notes, or edit its details.
 - Missing a book? Use **Add book** at the top.
 - Search with the box at the top, or press `/` to jump to it.
-- Your shelf is saved automatically. **Export backup** at the bottom of the page saves a
-  copy to a file, and **Import backup** brings it back.
+- Your shelf is saved automatically, in the `data` folder inside the Shelf folder.
+  Shelf also makes a backup copy every day in `data/backups` (the last 14 days are kept).
+- **Export backup** at the bottom of the page saves a copy to a file, and **Import backup**
+  brings it back.
 
 ### Stopping, starting and updating
 
@@ -54,10 +56,21 @@ Open a terminal in the folder again (step 3), then:
 |---|---|
 | Stop Shelf | `docker compose down` |
 | Start it again | `docker compose up -d` |
-| Get the newest version | Download the ZIP again (step 2), open a terminal in the new folder, and type `docker compose up -d --build` |
+| Get the newest version | Download the ZIP again (step 2) and **copy the `data` folder from your old Shelf folder into the new one**. Then open a terminal in the new folder and type `docker compose up -d --build` |
 
-Your shelf is kept when you stop, restart or update. Only `docker compose down -v`
-deletes it, so export a backup first if you ever use that.
+Your shelf is kept when you stop, restart or update. It's the `data` folder: as long as
+you keep that folder, your shelf is safe. Deleting it deletes your shelf.
+
+### If something goes wrong
+
+Shelf keeps a copy of your shelf from each of the last 14 days in `data/backups`, named
+by date (for example `shelf-2026-12-14.db`). It also makes a copy before every
+**Import backup**. To go back to one:
+
+1. Stop Shelf: `docker compose down`
+2. In the `data` folder, delete `shelf.db`, then copy the backup you want from
+   `data/backups` into `data` and rename the copy to `shelf.db`.
+3. Start Shelf again: `docker compose up -d`
 
 ## Feedback and ideas
 
@@ -74,7 +87,9 @@ You can also browse [what others have suggested](https://github.com/johelin/Mode
   existing data.
 - Covers come from Open Library, preferring a Penguin or Vintage edition. Books without
   one get a generated cover in the series' style. Turn photo covers off in the footer.
-- Your data lives in the `shelf-data` Docker volume, so it survives rebuilds.
+- Your data lives in `data/shelf.db`, mounted into the container. Older versions kept it
+  in a Docker volume (`shelf-data`); on first start the app copies it from there into
+  `data/` if `data/` has no shelf yet. The old volume is mounted read-only and never changed.
 - Shortcuts: `⌘K` / `Ctrl+K` or `/` to search, `Esc` to clear.
 - Developers can also use `git clone` instead of the ZIP, and `git pull` followed by
   `docker compose up -d --build` to update.
@@ -82,9 +97,10 @@ You can also browse [what others have suggested](https://github.com/johelin/Mode
 ## Development
 
 ```sh
-pip install -r requirements-dev.txt   # Python 3.13
-pytest                                # tests
-ruff check . && ruff format --check . # lint
+uv venv --python 3.13 && source .venv/bin/activate
+uv pip install -r pyproject.toml --group dev   # app + test/lint tools
+pytest                                         # tests
+ruff check . && ruff format --check .          # lint
 ```
 
 CI (`.github/workflows/ci.yml`) runs on pull requests to `main` and pushes to `main`:

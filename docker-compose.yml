@@ -1,4 +1,4 @@
-# Fixed project name: the shelf keeps the same data volume whatever the folder is called.
+# Fixed project name, so Docker treats every copy of this folder as the same app.
 name: modern-classics
 
 services:
@@ -9,7 +9,13 @@ services:
     ports:
       - "127.0.0.1:8080:8000"
     volumes:
-      - shelf-data:/data
+      # Your shelf lives in the data folder next to this file (with daily
+      # backups in data/backups). It is a normal folder, so no Docker command
+      # can delete it.
+      - ./data:/data
+      # The old Docker volume, read-only: if data/ has no shelf yet, the app
+      # copies the shelf from here once at startup.
+      - shelf-data:/legacy:ro
     restart: unless-stopped
 
 volumes:
