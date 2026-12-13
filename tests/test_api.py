@@ -213,6 +213,68 @@ def test_removed_and_renamed_seed_books_do_not_return_after_restart(client):
     assert any(b["title"] == "My Own Title" for b in after)
 
 
+def test_language_can_be_set_and_cleared(client):
+    book = first_book(client)
+    assert book["language"] is None
+    for code in ("sv", "en"):
+        r = client.patch(f"/api/books/{book['id']}", json={"language": code})
+        assert r.status_code == 200
+        assert r.json()["language"] == code
+    r = client.patch(f"/api/books/{book['id']}", json={"language": None})
+    assert r.status_code == 200
+    assert r.json()["language"] is None
+
+
+def test_invalid_language_is_rejected(client):
+    book = first_book(client)
+    r = client.patch(f"/api/books/{book['id']}", json={"language": "fr"})
+    assert r.status_code == 422
+    assert client.get("/api/books").json()[0]["language"] is None
+
+
+def test_language_survives_export_and_import(client):
+    book = first_book(client)
+    client.patch(f"/api/books/{book['id']}", json={"language": "sv"})
+    exported = client.get("/api/export").json()["books"]
+    assert [b["language"] for b in exported] == ["sv"]
+    client.patch(f"/api/books/{book['id']}", json={"language": None})
+    assert client.post("/api/import", json=exported).status_code == 200
+    assert client.get("/api/books").json()[0]["language"] == "sv"
+
+
+def test_old_database_without_language_column_is_migrated(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_file = tmp_path / "old.db"
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, "
+        "author TEXT NOT NULL, series TEXT NOT NULL, year INTEGER, owned INTEGER NOT NULL "
+        "DEFAULT 0, wishlist INTEGER NOT NULL DEFAULT 0, read_state TEXT NOT NULL "
+        "DEFAULT 'unread', rating INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL "
+        "DEFAULT '', cover_url TEXT, cover_checked INTEGER NOT NULL DEFAULT 0, "
+        "custom INTEGER NOT NULL DEFAULT 0, acquired_at TEXT, updated_at TEXT, "
+        "UNIQUE (title, author, series))"
+    )
+    conn.execute(
+        "INSERT INTO books (title, author, series, owned) "
+        "VALUES ('Old', 'Me', 'Penguin Classics', 1)"
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("SHELF_DB", str(db_file))
+    import main
+
+    importlib.reload(main)
+    with TestClient(main.app) as c:
+        old = next(b for b in c.get("/api/books").json() if b["title"] == "Old")
+        assert old["owned"] is True
+        assert old["language"] is None
+        assert (
+            c.patch(f"/api/books/{old['id']}", json={"language": "en"}).json()["language"] == "en"
+        )
+
+
 @pytest.mark.parametrize(
     "field", ["title", "author", "series", "owned", "wishlist", "read_state", "rating", "notes"]
 )
