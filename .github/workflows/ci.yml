@@ -14,7 +14,13 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch commits from this repo, which uses SHA-256
+      # object IDs, so clone with plain git instead.
+      - name: Check out the code
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: git clone -q --depth 1 --branch "$REF" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -37,7 +43,13 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch commits from this repo, which uses SHA-256
+      # object IDs, so clone with plain git instead.
+      - name: Check out the code
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: git clone -q --depth 1 --branch "$REF" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -55,9 +67,14 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # actions/checkout can't fetch commits from this repo, which uses SHA-256
+      # object IDs, so clone with plain git instead. A full clone also fetches
+      # the base branch for the comparison below.
+      - name: Check out the code
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: git clone -q --branch "$REF" "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
