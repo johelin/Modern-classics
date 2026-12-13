@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -271,9 +271,69 @@ def list_books() -> list[dict]:
         return [row_to_dict(r) for r in rows]
 
 
+MIN_LOOKUP_CHARS = 2
+MAX_LOOKUP_RESULTS = 5
+
+
+@app.get("/api/books/lookup")
+async def lookup_books(q: str = Query(min_length=MIN_LOOKUP_CHARS, max_length=500)) -> dict:
+    """Books already on the shelf, and Open Library suggestions, matching a search.
+
+    Used by the Add form so a book is not added twice. If Open Library cannot
+    be reached, the shelf matches are still returned.
+    """
+    words = goodreads.norm(q).split()
+    wanted_keys = goodreads.title_keys(q)
+    with db() as conn:
+        rows = conn.execute("SELECT id, title, author, series FROM books ORDER BY author, title")
+        local = [
+            dict(r)
+            for r in rows
+            if all(w in goodreads.norm(f"{r['title']} {r['author']}") for w in words)
+            or goodreads.title_score(wanted_keys, goodreads.title_keys(r["title"]))
+        ][:MAX_LOOKUP_RESULTS]
+
+    suggestions: list[dict] = []
+    open_library_ok = True
+    try:
+        async with httpx.AsyncClient(timeout=8, headers=OL_HEADERS) as client:
+            r = await client.get(
+                f"{OPEN_LIBRARY}/search.json",
+                params={
+                    "q": q,
+                    "limit": MAX_LOOKUP_RESULTS,
+                    "fields": "key,title,author_name,first_publish_year",
+                },
+            )
+            r.raise_for_status()
+            for doc in r.json().get("docs", []):
+                authors = doc.get("author_name") or []
+                if not doc.get("title") or not authors:
+                    continue
+                year = doc.get("first_publish_year")
+                suggestions.append(
+                    {
+                        "title": str(doc["title"]),
+                        "author": str(authors[0]),
+                        "year": year if isinstance(year, int) else None,
+                    }
+                )
+    except (httpx.HTTPError, ValueError, AttributeError):
+        open_library_ok = False
+    return {"local": local, "open_library": suggestions, "open_library_ok": open_library_ok}
+
+
 @app.post("/api/books", status_code=201)
 def add_book(book: BookIn) -> dict:
     with db() as conn:
+        # The UNIQUE key is case-sensitive; "the odyssey" must not slip past it.
+        same = conn.execute(
+            "SELECT 1 FROM books WHERE lower(title) = lower(?) AND lower(author) = lower(?) "
+            "AND series = ?",
+            (book.title, book.author, book.series),
+        ).fetchone()
+        if same:
+            raise HTTPException(409, "That book is already on the list")
         try:
             cur = conn.execute(
                 "INSERT INTO books (title, author, series, year, custom, updated_at) "

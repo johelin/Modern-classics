@@ -706,9 +706,69 @@ $("#theme-toggle").addEventListener("click", () => {
 // add book
 $("#add-btn").addEventListener("click", () => {
   $("#add-form").reset();
+  clearLookup();
   if (state.series.size === 1) $("#add-form").series.value = [...state.series][0];
   $("#add-dialog").showModal();
 });
+// While typing, show books already on the shelf (and Open Library matches) so a
+// book is not added twice.
+let lookupTimer = 0;
+let lookupSeq = 0;
+function clearLookup() {
+  clearTimeout(lookupTimer);
+  lookupSeq++;
+  const box = $("#add-lookup");
+  box.hidden = true;
+  box.innerHTML = "";
+}
+function scheduleLookup() {
+  clearTimeout(lookupTimer);
+  const f = $("#add-form");
+  const q = `${f.elements.title.value} ${f.elements.author.value}`.trim();
+  if (q.length < 3) return clearLookup();
+  const seq = ++lookupSeq;
+  lookupTimer = setTimeout(async () => {
+    let res;
+    try { res = await api(`/api/books/lookup?q=${encodeURIComponent(q)}`); } catch { return; }
+    if (seq !== lookupSeq) return; // a newer search replaced this one
+    renderLookup(res);
+  }, 350);
+}
+function renderLookup({ local, open_library: found }) {
+  const box = $("#add-lookup");
+  const parts = [];
+  if (local.length) {
+    parts.push(`<h3 class="lookup-warn">Already on your shelf</h3>${local.map(b =>
+      `<button type="button" data-open="${b.id}">${esc(b.title)} — ${esc(b.author)} (${esc(b.series)})</button>`).join("")}`);
+  }
+  if (found.length) {
+    parts.push(`<h3>Found in Open Library · click to fill the form</h3>${found.map((s, i) =>
+      `<button type="button" data-fill="${i}">${esc(s.title)} — ${esc(s.author)}${s.year ? ` (${s.year})` : ""}</button>`).join("")}`);
+  }
+  box.innerHTML = parts.join("");
+  box.hidden = !parts.length;
+  box._found = found;
+}
+$("#add-form").addEventListener("input", e => {
+  if (e.target.name === "title" || e.target.name === "author") scheduleLookup();
+});
+$("#add-lookup").addEventListener("click", e => {
+  const open = e.target.closest("[data-open]");
+  const fill = e.target.closest("[data-fill]");
+  if (open) {
+    clearLookup();
+    $("#add-dialog").close();
+    openDetail(Number(open.dataset.open));
+  } else if (fill) {
+    const s = $("#add-lookup")._found[Number(fill.dataset.fill)];
+    const f = $("#add-form");
+    f.elements.title.value = s.title;
+    f.elements.author.value = s.author;
+    if (s.year) f.year.value = s.year;
+    clearLookup();
+  }
+});
+$("#add-dialog").addEventListener("close", clearLookup);
 $("#add-form").addEventListener("submit", async e => {
   e.preventDefault();
   const f = new FormData(e.target);

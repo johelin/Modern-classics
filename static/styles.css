@@ -344,6 +344,11 @@
   .books.grid .book-year { display: none; }
   .author-link { cursor: pointer; background: none; border: 0; padding: 0; font: inherit; color: inherit; }
   .author-link:hover, .author-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+  .lookup { display: flex; flex-direction: column; gap: .35rem; padding: .7rem .8rem; border: 1px solid var(--line, currentColor); border-radius: 10px; font-size: 13px; }
+  .lookup[hidden] { display: none; }
+  .lookup h3 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .lookup button { text-align: left; background: none; border: 0; padding: 2px 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  .lookup .lookup-warn { color: var(--text); }
   .lang-tag { display: inline-block; margin-top: .25rem; padding: 1px 7px; border: 1px solid var(--line, currentColor); border-radius: 99px; font-size: 11px; color: var(--muted); }
   @media (width < 700px) {
     .books.list .book-meta { grid-template-columns: 1fr; gap: 0; }
