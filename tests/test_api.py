@@ -178,3 +178,22 @@ def test_patch_strips_title_and_author(client):
     assert r.status_code == 200
     assert r.json()["title"] == "x"
     assert r.json()["author"] == "y"
+
+
+def test_removed_and_renamed_seed_books_do_not_return_after_restart(client):
+    import main
+
+    books = client.get("/api/books").json()
+    removed, renamed = books[0], books[1]
+    assert client.delete(f"/api/books/{removed['id']}").status_code == 204
+    r = client.patch(f"/api/books/{renamed['id']}", json={"title": "My Own Title"})
+    assert r.status_code == 200
+
+    main.init_db()  # simulates an app restart
+
+    after = client.get("/api/books").json()
+    assert len(after) == len(SEED_BOOKS) - 1
+    keys = {(b["title"], b["author"], b["series"]) for b in after}
+    assert (removed["title"], removed["author"], removed["series"]) not in keys
+    assert (renamed["title"], renamed["author"], renamed["series"]) not in keys
+    assert any(b["title"] == "My Own Title" for b in after)
