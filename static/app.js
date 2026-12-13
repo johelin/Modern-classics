@@ -241,6 +241,7 @@ function renderStats() {
   const owned = all.filter(b => b.owned);
   const pct = all.length ? Math.round((owned.length / all.length) * 100) : 0;
   const read = all.filter(b => b.read_state === "read").length;
+  const reading = all.filter(b => b.read_state === "reading").length;
   const rated = all.filter(b => b.rating > 0);
   const avg = rated.length ? String(+(rated.reduce((s, b) => s + b.rating, 0) / rated.length).toFixed(2)) : "—";
   const wish = all.filter(b => b.wishlist).length;
@@ -267,9 +268,12 @@ function renderStats() {
       </div>
     </div>
     ${seriesTiles}
+    <div class="tile-group">
     <button class="tile tile-small tile-accent" data-status="wishlist" aria-pressed="${state.status === "wishlist"}"><span class="tile-label">Wishlist</span><div class="tile-value">${wish}</div></button>
+    <button class="tile tile-small" data-status="reading" aria-pressed="${state.status === "reading"}"><span class="tile-label">Reading</span><div class="tile-value">${reading}</div></button>
     <button class="tile tile-small" data-status="read" aria-pressed="${state.status === "read"}"><span class="tile-label">Read</span><div class="tile-value">${read}</div></button>
     <button class="tile tile-small" data-status="rated" aria-pressed="${state.status === "rated"}"><span class="tile-label">Avg. rating</span><div class="tile-value">${avg}<small>★ · ${rated.length} rated</small></div></button>
+    </div>
   `;
 
   $("#lede").textContent = owned.length

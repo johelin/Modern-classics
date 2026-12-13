@@ -213,7 +213,8 @@
   .meter > i { display: block; height: 100%; width: var(--p); background: var(--c); border-radius: inherit; transition: width 1s var(--ease); }
   .tile-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
 
-  .tile-small { grid-column: span 3; }
+  .tile-group { grid-column: span 9; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .tile-small { grid-column: auto; }
   .tile-accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
   .tile-accent .tile-label, .tile-accent .tile-value small { color: oklch(100% 0 0 / .75); }
 
@@ -221,10 +222,12 @@
     .bento { grid-template-columns: repeat(6, 1fr); }
     .tile-main { grid-column: span 6; grid-row: span 1; flex-direction: row; align-items: center; }
     .tile-main .ring { width: 140px; }
-    .tile-series, .tile-small { grid-column: span 2; }
+    .tile-series { grid-column: span 2; }
+    .tile-group { grid-column: span 6; }
   }
   @media (width < 640px) {
     .tile-series { grid-column: span 6; }
+    .tile-group { grid-template-columns: repeat(2, 1fr); }
   }
 
   /* ---------- controls ---------- */
