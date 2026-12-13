@@ -33,14 +33,15 @@ const state = {
   series: prefs.series ?? "all",
   status: prefs.status ?? "all",
   sort: prefs.sort ?? "author",
+  sortDir: prefs.sortDir === "desc" ? "desc" : "asc",
   view: prefs.view ?? "grid",
   photos: prefs.photos ?? true,
   q: "",
   author: "",
 };
 const savePrefs = () => {
-  const { series, status, sort, view, photos } = state;
-  localStorage.setItem("shelf:prefs", JSON.stringify({ series, status, sort, view, photos }));
+  const { series, status, sort, sortDir, view, photos } = state;
+  localStorage.setItem("shelf:prefs", JSON.stringify({ series, status, sort, sortDir, view, photos }));
 };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -233,7 +234,8 @@ function filtered() {
     rating: (a, b) => b.rating - a.rating || collator.compare(a.title, b.title),
     acquired: (a, b) => (b.acquired_at ?? "").localeCompare(a.acquired_at ?? "") || collator.compare(a.title, b.title),
   }[state.sort];
-  return list.sort(cmp);
+  list.sort(cmp);
+  return state.sortDir === "desc" ? list.reverse() : list;
 }
 
 function renderStats() {
@@ -293,6 +295,9 @@ function renderControls() {
     ? `<button type="button" class="chip" id="clear-author" aria-label="Clear author filter">Author: ${esc(state.author)} ✕</button>`
     : "";
   $("#sort").value = state.sort;
+  const dir = $("#sort-dir");
+  dir.textContent = state.sortDir === "desc" ? "↓" : "↑";
+  dir.title = dir.ariaLabel = state.sortDir === "desc" ? "Descending (click for ascending)" : "Ascending (click for descending)";
   document.querySelectorAll(".view-toggle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
   $("#photo-covers").checked = state.photos;
 }
@@ -581,6 +586,7 @@ $("#stats").addEventListener("click", e => {
   if (s || st) document.querySelector(".controls").scrollIntoView({ behavior: "smooth" });
 });
 $("#sort").addEventListener("change", e => setFilter("sort", e.target.value));
+$("#sort-dir").addEventListener("click", () => setFilter("sortDir", state.sortDir === "desc" ? "asc" : "desc"));
 document.querySelector(".view-toggle").addEventListener("click", e => { const b = e.target.closest("[data-view]"); if (b) setFilter("view", b.dataset.view); });
 $("#photo-covers").addEventListener("change", e => { state.photos = e.target.checked; savePrefs(); render(); });
 
