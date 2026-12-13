@@ -24,9 +24,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+      - run: uv pip install --system -r pyproject.toml --group dev
       - run: pytest -v
       - name: Build the Docker image and check it serves the app
         run: |
@@ -53,7 +54,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install ruff==0.8.4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.26"
+      - run: uv pip install --system --group dev
       - run: ruff check .
       - run: ruff format --check .
       - uses: actions/setup-node@v4

@@ -3,6 +3,17 @@ name = "shelf"
 version = "0.4.0"
 description = "Personal tracker for Penguin Classics, Penguin Modern Classics and Vintage Classics."
 requires-python = ">=3.13"
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn[standard]==0.34.0",
+    "httpx==0.28.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==8.3.4",
+    "ruff==0.8.4",
+]
 
 [tool.ruff]
 line-length = 100
