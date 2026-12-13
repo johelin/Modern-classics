@@ -36,6 +36,7 @@ const state = {
   view: prefs.view ?? "grid",
   photos: prefs.photos ?? true,
   q: "",
+  author: "",
 };
 const savePrefs = () => {
   const { series, status, sort, view, photos } = state;
@@ -126,7 +127,7 @@ function bookHTML(b) {
         ${coverHTML(b)}
         <div class="book-meta">
           <div class="book-title">${esc(b.title)}</div>
-          <div class="book-author">${esc(b.author)}</div>
+          <div class="book-author"><span class="author-link" role="link" tabindex="0" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</span></div>
           <div class="book-year">${fmtYear(b.year)}</div>
         </div>
       </button>
@@ -144,6 +145,7 @@ function filtered() {
   const q = norm(state.q.trim());
   const status = STATUSES.find(s => s.id === state.status);
   const list = state.books.filter(b =>
+    (!state.author || b.author === state.author) &&
     (state.series === "all" || b.series === state.series) &&
     (!status.test || status.test(b)) &&
     (!q || norm(`${b.title} ${b.author} ${b.year ?? ""}`).includes(q))
@@ -207,6 +209,9 @@ function renderControls() {
   $("#status-chips").innerHTML = STATUSES.map(s =>
     `<button class="chip" data-status="${s.id}" aria-pressed="${state.status === s.id}">${s.label}</button>`
   ).join("");
+  $("#author-filter").innerHTML = state.author
+    ? `<button type="button" class="chip" id="clear-author" aria-label="Clear author filter">Author: ${esc(state.author)} ✕</button>`
+    : "";
   $("#sort").value = state.sort;
   document.querySelectorAll(".view-toggle button").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === state.view));
   $("#photo-covers").checked = state.photos;
@@ -309,7 +314,7 @@ function renderDetail(b) {
       <div>
         <span class="pill" style="--c:var(${seriesVar(b.series)})"><span class="dot"></span>${esc(b.series)}${b.year != null ? ` · ${fmtYear(b.year)}` : ""}</span>
         <h2 style="margin-top:.9rem">${esc(b.title)}</h2>
-        <p class="by">${esc(b.author)}</p>
+        <p class="by"><button type="button" class="author-link" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</button></p>
       </div>
 
       <div class="toggles">
@@ -444,6 +449,28 @@ $("#books").addEventListener("click", e => {
     openDetail(id);
   }
 });
+
+function setAuthor(name) {
+  state.author = name;
+  render({ animate: true });
+}
+
+// Author names (on cards and in the detail dialog) filter the list to that author.
+function onAuthorActivate(e) {
+  if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return false;
+  const a = e.target.closest("[data-author]");
+  if (!a) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  $("#detail").close();
+  setAuthor(a.dataset.author);
+  document.querySelector(".controls").scrollIntoView({ behavior: "smooth" });
+  return true;
+}
+$("#books").addEventListener("click", onAuthorActivate, true);
+$("#books").addEventListener("keydown", onAuthorActivate, true);
+$("#detail").addEventListener("click", e => { if (e.target.closest("[data-author]")) onAuthorActivate(e); }, true);
+$("#author-filter").addEventListener("click", e => { if (e.target.closest("#clear-author")) setAuthor(""); });
 
 function setFilter(key, value) {
   if (state[key] === value) return;
