@@ -85,7 +85,8 @@ def test_unknown_book_returns_404(client):
 
 
 def test_add_and_delete_custom_book(client):
-    new = {"title": "The Waves", "author": "Virginia Woolf", "series": "Vintage Classics"}
+    # A title that is not on the starter list.
+    new = {"title": "A Novel Nobody Wrote", "author": "Ann Example", "series": "Vintage Classics"}
     r = client.post("/api/books", json=new)
     assert r.status_code == 201
     assert r.json()["custom"] is True
@@ -94,7 +95,7 @@ def test_add_and_delete_custom_book(client):
 
     assert client.delete(f"/api/books/{r.json()['id']}").status_code == 204
     titles = [b["title"] for b in client.get("/api/books").json()]
-    assert "The Waves" not in titles
+    assert "A Novel Nobody Wrote" not in titles
 
 
 def test_export_then_import_round_trip(client):
