@@ -462,3 +462,24 @@ def test_old_database_without_pages_column_is_migrated(tmp_path, monkeypatch):
         assert old["owned"] is True
         assert old["pages"] is None
         assert c.patch(f"/api/books/{old['id']}", json={"pages": 99}).json()["pages"] == 99
+
+
+def test_reowning_with_acquired_at_restores_original_date(client):
+    book = first_book(client)
+    url = f"/api/books/{book['id']}"
+    owned = client.patch(url, json={"owned": True}).json()
+    original = owned["acquired_at"]
+    assert original
+    assert client.patch(url, json={"owned": False}).json()["acquired_at"] is None
+    undone = client.patch(url, json={"owned": True, "acquired_at": original}).json()
+    assert undone["owned"] is True
+    assert undone["acquired_at"] == original
+
+
+def test_plain_reown_still_stamps_now(client):
+    book = first_book(client)
+    url = f"/api/books/{book['id']}"
+    client.patch(url, json={"owned": True})
+    client.patch(url, json={"owned": False})
+    again = client.patch(url, json={"owned": True}).json()
+    assert again["acquired_at"]
