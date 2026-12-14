@@ -330,6 +330,80 @@ def test_sort_by_year_shows_year_on_cards(client):
     assert ".books.sort-year .book-year" in client.get("/static/styles.css").text
 
 
+class _Resp:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+def _fake_open_library(monkeypatch, docs=None, fail=False):
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            if fail:
+                raise httpx.ConnectError("offline")
+            return _Resp({"docs": docs or []})
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+
+
+def test_lookup_finds_books_already_on_the_shelf(client, monkeypatch):
+    _fake_open_library(monkeypatch)
+    book = next(b for b in client.get("/api/books").json() if b["title"] == "Frankenstein")
+    r = client.get("/api/books/lookup", params={"q": "frankenstein shelley"})
+    assert r.status_code == 200
+    assert book["id"] in [b["id"] for b in r.json()["local"]]
+    assert r.json()["open_library_ok"] is True
+
+
+def test_lookup_returns_open_library_suggestions(client, monkeypatch):
+    docs = [
+        {"title": "A Brand New Book", "author_name": ["Some Author"], "first_publish_year": 1999},
+        {"title": "No author", "author_name": []},
+    ]
+    _fake_open_library(monkeypatch, docs)
+    r = client.get("/api/books/lookup", params={"q": "a brand new book"})
+    assert r.json()["local"] == []
+    assert r.json()["open_library"] == [
+        {"title": "A Brand New Book", "author": "Some Author", "year": 1999}
+    ]
+
+
+def test_lookup_falls_back_to_the_shelf_when_open_library_is_down(client, monkeypatch):
+    _fake_open_library(monkeypatch, fail=True)
+    r = client.get("/api/books/lookup", params={"q": "frankenstein"})
+    assert r.status_code == 200
+    assert r.json()["local"]
+    assert r.json()["open_library"] == []
+    assert r.json()["open_library_ok"] is False
+
+
+def test_lookup_needs_a_search_term(client):
+    assert client.get("/api/books/lookup", params={"q": "a"}).status_code == 422
+
+
+def test_duplicate_book_is_refused_even_with_different_case(client):
+    new = {"title": "My Own Book", "author": "Me Myself", "series": "Penguin Classics"}
+    assert client.post("/api/books", json=new).status_code == 201
+    again = {**new, "title": "my own BOOK", "author": "me myself"}
+    r = client.post("/api/books", json=again)
+    assert r.status_code == 409
+    assert len([b for b in client.get("/api/books").json() if b["custom"]]) == 1
+
+
 def test_pages_can_be_set_and_cleared(client):
     book = first_book(client)
     assert book["pages"] is None
