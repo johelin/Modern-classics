@@ -454,6 +454,7 @@
   .detail-side { display: flex; flex-direction: column; gap: 1rem; }
   .detail h2 { font-family: var(--font-serif); font-size: clamp(2rem, 4vw, 3rem); line-height: 1; letter-spacing: -.02em; padding-right: 2.5rem; }
   .detail .by { color: var(--muted); font-size: 1.05rem; margin-top: .5rem; }
+  .detail .by-pages { margin-top: .25rem; }
   .pill { display: inline-flex; align-items: center; gap: .4rem; font-size: 12px; padding: .25rem .65rem; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
   .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--muted)); }
   .detail-main { display: flex; flex-direction: column; gap: 1.5rem; min-width: 0; }

@@ -160,6 +160,14 @@ def test_older_database_gets_the_column_and_keeps_its_data(tmp_path, monkeypatch
     assert again["pages_checked"] is False  # filled in only when pages is missing anyway
 
 
+def test_detail_shows_pages_right_under_author():
+    js = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    title = js.index("<h2", js.index("function renderDetail"))
+    author = js.index('<p class="by">')
+    pages = js.index('id="detail-pages"')
+    assert title < author < pages
+
+
 def test_sort_by_pages_option_exists_and_nulls_last():
     root = Path(__file__).resolve().parent.parent / "static"
     assert '<option value="pages">Pages</option>' in (root / "index.html").read_text()

@@ -81,7 +81,10 @@ async function patchBook(id, changes, { undoable = false, message } = {}) {
     if (message) {
       const undo = undoable ? () => {
         const revert = Object.fromEntries(Object.keys(changes).map(k => [k, before[k]]));
-        if ("owned" in changes) revert.wishlist = before.wishlist;
+        if ("owned" in changes) {
+          revert.wishlist = before.wishlist;
+          revert.acquired_at = before.acquired_at; // keep the original "Since" date
+        }
         patchBook(id, revert);
       } : null;
       toast(message, undo);
@@ -462,9 +465,9 @@ function renderDetail(b) {
     <div class="detail-main">
       <div>
         <span class="pill" style="--c:var(${seriesVar(b.series)})"><span class="dot"></span>${esc(b.series)}${b.year != null ? ` · ${fmtYear(b.year)}` : ""}</span>
-        <span id="detail-pages">${pagesHTML(b)}</span>
         <h2 style="margin-top:.9rem">${esc(b.title)}</h2>
         <p class="by"><button type="button" class="author-link" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</button></p>
+        <p class="by-pages"><span id="detail-pages">${pagesHTML(b)}</span></p>
       </div>
 
       <div class="toggles">
