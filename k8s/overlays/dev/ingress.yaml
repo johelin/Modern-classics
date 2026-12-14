@@ -1,0 +1,16 @@
+# k3d sends http://localhost:8083 to the cluster's ingress (Traefik).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shelf
+  labels: { app.kubernetes.io/name: shelf, app.kubernetes.io/part-of: shelf }
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: shelf
+                port: { name: http }
