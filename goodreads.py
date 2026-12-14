@@ -19,8 +19,9 @@ import html
 import io
 import re
 import unicodedata
-from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+
+from pydantic import BaseModel, Field
 
 STATE_RANK = {"unread": 0, "reading": 1, "read": 2}
 SHELF_STATE = {"read": "read", "currently-reading": "reading"}
@@ -34,8 +35,7 @@ class NotGoodreadsCSV(ValueError):
     pass
 
 
-@dataclass
-class GoodreadsBook:
+class GoodreadsBook(BaseModel):
     title: str
     author: str
     shelf: str = ""
@@ -44,10 +44,9 @@ class GoodreadsBook:
     review: str = ""
 
 
-@dataclass
-class Match:
+class Match(BaseModel):
     book: dict
-    sources: list[GoodreadsBook] = field(default_factory=list)
+    sources: list[GoodreadsBook] = Field(default_factory=list)
 
     @property
     def merged(self) -> GoodreadsBook:
@@ -173,7 +172,7 @@ def match_books(gr_books: list[GoodreadsBook], shelf: list[dict]):
             continue
         # Best title first; between equal titles in two series, the one owned.
         _, book = max(scored, key=lambda sb: (sb[0], sb[1]["owned"], -sb[1]["id"]))
-        matches.setdefault(book["id"], Match(book)).sources.append(gr)
+        matches.setdefault(book["id"], Match(book=book)).sources.append(gr)
     return matches, unmatched
 
 

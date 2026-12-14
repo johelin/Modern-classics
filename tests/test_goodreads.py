@@ -197,3 +197,13 @@ def test_files_that_are_not_goodreads_exports_are_rejected(client, text):
     r = client.post("/api/goodreads/preview", json={"csv": text})
     assert r.status_code == 422
     assert "Goodreads" in r.json()["detail"]
+
+
+def test_goodreads_book_is_a_validated_pydantic_model():
+    from pydantic import BaseModel, ValidationError
+
+    assert issubclass(goodreads.GoodreadsBook, BaseModel)
+    book = goodreads.GoodreadsBook(title="Emma", author="Jane Austen", rating="4")
+    assert book.rating == 4 and book.shelf == "" and book.owned is False
+    with pytest.raises(ValidationError):
+        goodreads.GoodreadsBook(title="Emma")
