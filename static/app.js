@@ -81,7 +81,10 @@ async function patchBook(id, changes, { undoable = false, message } = {}) {
     if (message) {
       const undo = undoable ? () => {
         const revert = Object.fromEntries(Object.keys(changes).map(k => [k, before[k]]));
-        if ("owned" in changes) revert.wishlist = before.wishlist;
+        if ("owned" in changes) {
+          revert.wishlist = before.wishlist;
+          revert.acquired_at = before.acquired_at; // keep the original "Since" date
+        }
         patchBook(id, revert);
       } : null;
       toast(message, undo);
