@@ -7,8 +7,10 @@
 #   scripts/k8s-dev.sh stop|start  pause the cluster, or start it again (data kept)
 #   scripts/k8s-dev.sh delete      remove the cluster (the data-k8s folder is kept)
 #
-# Shelf opens on http://localhost:8083. The cluster's API is on 127.0.0.1:6551,
-# reachable from this computer only. Data lives in data-k8s/ next to this
+# Shelf opens on https://shelf.localhost (and http://localhost:8083). The
+# cluster's API is on 127.0.0.1:6551; everything is reachable from this
+# computer only. The https certificate is made with mkcert (brew install
+# mkcert); run "mkcert -install" once so browsers trust it. Data lives in data-k8s/ next to this
 # repository's docker-compose.yml: data-k8s/postgres (the database) and
 # data-k8s/app (the copied shelf, the moved-to-postgres marker, backups).
 # On the first "up" a copy of data/shelf.db is put in data-k8s/app and moved
@@ -25,6 +27,8 @@ SOURCE_DB="${SHELF_K8S_SOURCE_DB:-$ROOT/data/shelf.db}"
 KUBECONFIG_FILE="$HOME/.kube/shelf-dev.yaml"
 API_PORT=6551
 HTTP_PORT=8083
+HOSTNAME=shelf.localhost
+TLS_SECRET=shelf-localhost-tls
 K="kubectl --kubeconfig $KUBECONFIG_FILE"
 
 exists() { k3d cluster list -o json | grep -q "\"name\":\"$CLUSTER\""; }
@@ -45,13 +49,40 @@ create() {
     --servers 1 --agents 0 \
     --api-port "127.0.0.1:$API_PORT" \
     --port "127.0.0.1:$HTTP_PORT:80@loadbalancer" \
+    --port "127.0.0.1:80:80@loadbalancer" \
+    --port "127.0.0.1:443:443@loadbalancer" \
     --volume "$DATA:/var/lib/shelf@server:0" \
     --kubeconfig-update-default=false --kubeconfig-switch-context=false \
     --wait
 }
 
+# Clusters made before https get ports 80 and 443 added (only the load
+# balancer container is recreated; the cluster and its data are kept).
+ensure_ports() {
+  local port
+  for port in 80 443; do
+    if ! docker port "k3d-$CLUSTER-serverlb" | grep -q -- "-> 127.0.0.1:$port\$"; then
+      k3d cluster edit "$CLUSTER" --port-add "127.0.0.1:$port:$port@loadbalancer"
+    fi
+  done
+}
+
+tls() {
+  if ! command -v mkcert > /dev/null; then
+    echo "mkcert not installed: https://$HOSTNAME uses Traefik's own certificate (browser warning)"
+    return
+  fi
+  mkdir -p "$DATA/tls"
+  if [ ! -e "$DATA/tls/$HOSTNAME.pem" ]; then
+    mkcert -cert-file "$DATA/tls/$HOSTNAME.pem" -key-file "$DATA/tls/$HOSTNAME-key.pem" "$HOSTNAME"
+  fi
+  $K -n "$NAMESPACE" create secret tls "$TLS_SECRET" \
+    --cert "$DATA/tls/$HOSTNAME.pem" --key "$DATA/tls/$HOSTNAME-key.pem" \
+    --dry-run=client -o yaml | $K apply -f -
+}
+
 up() {
-  exists || create
+  if exists; then ensure_ports; else create; fi
   write_kubeconfig
   local version sha tag
   version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml")
@@ -61,9 +92,10 @@ up() {
   docker build -q -t "shelf:$tag" "$ROOT" > /dev/null
   k3d image import "shelf:$tag" -c "$CLUSTER" > /dev/null
   $K kustomize "$ROOT/k8s/overlays/dev" | sed "s#image: shelf:dev#image: shelf:$tag#" | $K apply -f -
+  tls
   $K -n "$NAMESPACE" rollout status statefulset/postgres --timeout=180s
   $K -n "$NAMESPACE" rollout status deployment/shelf --timeout=180s
-  echo "Shelf is running on http://localhost:$HTTP_PORT"
+  echo "Shelf is running on https://$HOSTNAME (and http://localhost:$HTTP_PORT)"
 }
 
 case "${1:-}" in

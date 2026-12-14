@@ -1,8 +1,34 @@
-# k3d sends http://localhost:8083 to the cluster's ingress (Traefik).
+# https://shelf.localhost: Traefik (k3s's ingress controller) serves it with
+# the shelf-localhost-tls certificate, which scripts/k8s-dev.sh makes with
+# mkcert. Any *.localhost name points to this computer, with no setup.
+# http://shelf.localhost is redirected to https.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: shelf
+  labels: { app.kubernetes.io/name: shelf, app.kubernetes.io/part-of: shelf }
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: shelf-dev-redirect-https@kubernetescrd
+spec:
+  tls:
+    - hosts: [shelf.localhost]
+      secretName: shelf-localhost-tls
+  rules:
+    - host: shelf.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: shelf
+                port: { name: http }
+---
+# http://localhost:8083, plain http, as before.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shelf-localhost-port
   labels: { app.kubernetes.io/name: shelf, app.kubernetes.io/part-of: shelf }
 spec:
   rules:
@@ -14,3 +40,12 @@ spec:
               service:
                 name: shelf
                 port: { name: http }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: redirect-https
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: false
