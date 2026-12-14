@@ -258,8 +258,8 @@ class BookPatch(BaseModel):
 
 
 class ImportItem(BaseModel):
-    title: str
-    author: str
+    title: str = Field(min_length=1, max_length=300)
+    author: str = Field(min_length=1, max_length=200)
     series: Series
     year: int | None = None
     owned: bool = False
@@ -272,6 +272,8 @@ class ImportItem(BaseModel):
     cover_choice: int | None = Field(default=None, gt=0)
     acquired_at: str | None = None
 
+    # Same rule as BookIn: blank titles/authors are rejected, not imported.
+    _strip_text = field_validator("title", "author", mode="before")(_strip)
     _check_year = field_validator("year")(_check_year)
 
 
