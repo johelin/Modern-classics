@@ -151,6 +151,30 @@ docker run -d --name shelf-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:
 SHELF_TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/postgres pytest
 ```
 
+### Kubernetes (dev)
+
+`scripts/k8s-dev.sh` runs Shelf on a local Kubernetes cluster ([k3d](https://k3d.io), k3s in
+Docker; `brew install k3d kubectl`). The app and its Postgres database are separate
+workloads with their own image tags (`k8s/base`), so one can restart or be upgraded
+without the other; `k8s/overlays/dev` adds the dev namespace, data and passwords.
+
+| To… | Type |
+|---|---|
+| Create the cluster, build and deploy (again after changes) | `scripts/k8s-dev.sh up` |
+| See what's running | `scripts/k8s-dev.sh status` |
+| Pause it, or start it again | `scripts/k8s-dev.sh stop` / `start` |
+| Remove the cluster (data is kept) | `scripts/k8s-dev.sh delete` |
+
+Shelf opens on <http://localhost:8083>. The cluster is reachable from this computer only.
+Its data lives in `data-k8s` (`postgres` for the database, `app` for the copied shelf and
+backups), so deleting the cluster never deletes it. On the first `up`, a copy of
+`data/shelf.db` is moved into the cluster's Postgres; your real shelf is only read.
+
+**Lens / kubectl:** the kubeconfig is `~/.kube/shelf-dev.yaml` (context `k3d-shelf-dev`);
+`scripts/k8s-dev.sh kubeconfig` writes it again. In Lens, add it under **File → Add
+Cluster** (or the Catalog's **+ → Add from kubeconfig**). Your default kubeconfig is
+not changed. With kubectl: `kubectl --kubeconfig ~/.kube/shelf-dev.yaml -n shelf-dev get pods`.
+
 ### Releases
 
 Releases are named after a book, one title per quarter, the way Apple names macOS
