@@ -158,3 +158,11 @@ def test_older_database_gets_the_column_and_keeps_its_data(tmp_path, monkeypatch
         again = next(b for b in c.get("/api/books").json() if b["id"] == book["id"])
     assert again["pages"] == 250 and again["owned"] is True
     assert again["pages_checked"] is False  # filled in only when pages is missing anyway
+
+
+def test_sort_by_pages_option_exists_and_nulls_last():
+    root = Path(__file__).resolve().parent.parent / "static"
+    assert '<option value="pages">Pages</option>' in (root / "index.html").read_text()
+    js = (root / "app.js").read_text()
+    assert "pages: (a, b)" in js
+    assert "b.pages == null" in js
