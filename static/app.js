@@ -237,8 +237,15 @@ function filtered() {
     title: (a, b) => collator.compare(a.title.replace(/^(the|a|an) /i, ""), b.title.replace(/^(the|a|an) /i, "")),
     year: (a, b) => (a.year ?? 9999) - (b.year ?? 9999),
     rating: (a, b) => b.rating - a.rating || collator.compare(a.title, b.title),
+    pages: (a, b) => a.pages - b.pages || collator.compare(a.title, b.title),
     acquired: (a, b) => (b.acquired_at ?? "").localeCompare(a.acquired_at ?? "") || collator.compare(a.title, b.title),
   }[state.sort];
+  if (state.sort === "pages") {
+    // Books without a page count always go last, in either direction.
+    const known = list.filter(b => b.pages != null).sort(cmp);
+    const unknown = list.filter(b => b.pages == null).sort((a, b) => collator.compare(a.title, b.title));
+    return [...(state.sortDir === "desc" ? known.reverse() : known), ...unknown];
+  }
   list.sort(cmp);
   return state.sortDir === "desc" ? list.reverse() : list;
 }
