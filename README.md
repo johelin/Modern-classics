@@ -165,7 +165,12 @@ without the other; `k8s/overlays/dev` adds the dev namespace, data and passwords
 | Pause it, or start it again | `scripts/k8s-dev.sh stop` / `start` |
 | Remove the cluster (data is kept) | `scripts/k8s-dev.sh delete` |
 
-Shelf opens on <http://localhost:8083>. The cluster is reachable from this computer only.
+Shelf opens on <https://shelf.localhost> (any `*.localhost` name points to this computer,
+no setup needed), and on <http://localhost:8083>. The cluster is reachable from this
+computer only. The https certificate is made with [mkcert](https://github.com/FiloSottile/mkcert)
+(`brew install mkcert`) and kept in `data-k8s/tls`; run `mkcert -install` once (it asks
+for your password) so browsers trust it. Without mkcert, https still works with a
+browser warning.
 Its data lives in `data-k8s` (`postgres` for the database, `app` for the copied shelf and
 backups), so deleting the cluster never deletes it. On the first `up`, a copy of
 `data/shelf.db` is moved into the cluster's Postgres; your real shelf is only read.

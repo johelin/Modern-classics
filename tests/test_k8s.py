@@ -45,3 +45,20 @@ def test_script_keeps_the_cluster_local_and_data_in_data_k8s():
     assert "--kubeconfig-update-default=false" in script  # never touches ~/.kube/config
     assert "rm " not in script  # never deletes data
     assert "data-k8s/" in (ROOT / ".gitignore").read_text().splitlines()
+
+
+def test_shelf_localhost_is_served_over_https_and_the_port_still_works(rendered):
+    assert "host: shelf.localhost" in rendered
+    assert "secretName: shelf-localhost-tls" in rendered
+    assert "redirectScheme" in rendered and "scheme: https" in rendered
+    assert "shelf-dev-redirect-https@kubernetescrd" in rendered  # namespace-name@provider
+    assert "name: shelf-localhost-port" in rendered  # http://localhost:8083
+
+
+def test_https_ports_are_on_this_computer_only():
+    script = (ROOT / "scripts" / "k8s-dev.sh").read_text()
+    assert '--port "127.0.0.1:80:80@loadbalancer"' in script
+    assert '--port "127.0.0.1:443:443@loadbalancer"' in script
+    assert '--port-add "127.0.0.1:$port:$port@loadbalancer"' in script
+    # The certificate's private key stays in the git-ignored data-k8s folder.
+    assert '-key-file "$DATA/tls/' in script
