@@ -313,6 +313,7 @@ function renderBooks() {
   const owned = list.filter(b => b.owned).length;
   $("#result-count").textContent = `${list.length} book${list.length === 1 ? "" : "s"} · ${owned} owned`;
   observeCovers();
+  observePages();
 }
 
 function render({ animate = false } = {}) {
@@ -341,6 +342,7 @@ function refresh(id) {
   $("#empty").hidden = list.length > 0;
   if ($("#detail").open && Number($("#detail").dataset.id) === id) renderDetail(b);
   observeCovers();
+  observePages();
 }
 
 // ------------------------------------------------------------------ covers
@@ -374,6 +376,7 @@ async function pumpCovers() {
         const b = byId(id);
         if (!b || !updated.cover_checked) return;
         Object.assign(b, updated);
+        showPages(b);
         if (updated.cover_url) {
           document.querySelectorAll(`.book[data-id="${id}"] .cover, #detail[data-id="${id}"] .cover`).forEach(c => {
             if (c.querySelector("img")) return;
@@ -383,6 +386,57 @@ async function pumpCovers() {
       })
       .catch(() => {})
       .finally(() => { coverActive--; pumpCovers(); });
+  }
+}
+
+// ------------------------------------------------------------------ page counts
+// Looked up once per book, separately from covers, so books whose cover was
+// found before page counts existed get one too. Typed counts are never replaced.
+
+const pageQueue = [];
+let pageActive = 0;
+const needsPages = b => Boolean(b) && b.pages == null && !b.pages_checked;
+const pagesHTML = b => (b.pages ? `<span class="meta-line">${b.pages} pages</span>` : "");
+const pageObserver = new IntersectionObserver(entries => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    pageObserver.unobserve(e.target);
+    const id = Number(e.target.dataset.id);
+    if (!pageQueue.includes(id)) pageQueue.push(id);
+  }
+  pumpPages();
+}, { rootMargin: "400px" });
+
+function observePages() {
+  document.querySelectorAll(".book").forEach(el => {
+    if (needsPages(byId(Number(el.dataset.id)))) pageObserver.observe(el);
+  });
+}
+
+// Update only the page count in an open dialog, so an edit in progress is kept.
+function showPages(b) {
+  if (Number($("#detail").dataset.id) !== b.id) return;
+  const slot = $("#detail-pages");
+  if (slot) slot.innerHTML = pagesHTML(b);
+  const input = $("#edit-form [name=pages]");
+  if (input && b.pages && !input.value && document.activeElement !== input) input.value = b.pages;
+}
+
+async function pumpPages() {
+  while (pageActive < 2 && pageQueue.length) {
+    const id = pageQueue.shift();
+    if (!needsPages(byId(id))) continue;
+    pageActive++;
+    api(`/api/books/${id}/pages`, { method: "POST" })
+      .then(updated => {
+        const b = byId(id);
+        if (!b) return;
+        b.pages = updated.pages;
+        b.pages_checked = updated.pages_checked;
+        showPages(b);
+      })
+      .catch(() => {})
+      .finally(() => { pageActive--; pumpPages(); });
   }
 }
 
@@ -401,7 +455,7 @@ function renderDetail(b) {
     <div class="detail-main">
       <div>
         <span class="pill" style="--c:var(${seriesVar(b.series)})"><span class="dot"></span>${esc(b.series)}${b.year != null ? ` · ${fmtYear(b.year)}` : ""}</span>
-        ${b.pages ? `<span class="meta-line">${b.pages} pages</span>` : ""}
+        <span id="detail-pages">${pagesHTML(b)}</span>
         <h2 style="margin-top:.9rem">${esc(b.title)}</h2>
         <p class="by"><button type="button" class="author-link" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</button></p>
       </div>
@@ -456,6 +510,7 @@ function renderDetail(b) {
     </div>`;
 
   if (state.photos && !b.cover_checked) { coverQueue.unshift(b.id); pumpCovers(); }
+  if (needsPages(b) && !pageQueue.includes(b.id)) { pageQueue.unshift(b.id); pumpPages(); }
 }
 
 function openDetail(id) {

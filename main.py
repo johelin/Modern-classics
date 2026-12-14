@@ -31,6 +31,8 @@ BASE_DIR = Path(__file__).parent
 DB_PATH = Path(os.environ.get("SHELF_DB", BASE_DIR / "data" / "shelf.db"))
 # "key" must be requested too, or Open Library leaves the editions list empty.
 COVER_FIELDS = "key,cover_i,editions,editions.cover_i,number_of_pages_median"
+OPEN_LIBRARY = "https://openlibrary.org"
+OL_HEADERS = {"User-Agent": "shelf-local/1.0"}
 BACKUP_DIR = DB_PATH.parent / "backups"
 KEEP_BACKUPS = 14  # per kind: daily, and before-import
 BACKUP_CHECK_SECONDS = 3600
@@ -139,6 +141,7 @@ def init_db() -> None:
                 custom        INTEGER NOT NULL DEFAULT 0,
                 language      TEXT,
                 pages         INTEGER,
+                pages_checked INTEGER NOT NULL DEFAULT 0,
                 cover_choice  INTEGER,
                 acquired_at   TEXT,
                 updated_at    TEXT,
@@ -151,6 +154,7 @@ def init_db() -> None:
         for column, kind in (
             ("language", "TEXT"),
             ("pages", "INTEGER"),
+            ("pages_checked", "INTEGER NOT NULL DEFAULT 0"),
             ("cover_choice", "INTEGER"),
         ):
             if column not in columns:
@@ -180,7 +184,7 @@ def row_to_dict(row: sqlite3.Row) -> dict:
     d = dict(row)
     # The rating column has INTEGER affinity, so SQLite stores 4.25 as REAL
     # and 4.0 as 4; both come back as plain numbers.
-    for key in ("owned", "wishlist", "cover_checked", "custom"):
+    for key in ("owned", "wishlist", "cover_checked", "pages_checked", "custom"):
         d[key] = bool(d[key])
     return d
 
@@ -376,6 +380,13 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
             changes["cover_checked"] = False
             changes["cover_url"] = None
             changes["cover_choice"] = None
+            # A renamed book may be a different work: look its page count up
+            # again, unless one is already set (typed values are never replaced).
+            if current["pages"] is None and "pages" not in changes:
+                changes["pages_checked"] = False
+        if "pages" in changes:
+            # Typed or cleared by hand: never fill it in automatically again.
+            changes["pages_checked"] = True
         changes["updated_at"] = now()
         cols = ", ".join(f"{k} = ?" for k in changes)
         try:
@@ -426,9 +437,8 @@ async def lookup_cover(book_id: int) -> dict:
                 docs = r.json().get("docs", [])
                 if not docs:
                     continue
-                median = docs[0].get("number_of_pages_median")
-                if pages is None and isinstance(median, int) and 0 < median <= 100_000:
-                    pages = median
+                if pages is None:
+                    pages = page_count_of(docs[0])
                 editions = docs[0].get("editions", {}).get("docs", [])
                 if "publisher:" in query and editions and editions[0].get("cover_i"):
                     cover_id = editions[0]["cover_i"]
@@ -444,16 +454,63 @@ async def lookup_cover(book_id: int) -> dict:
     with db() as conn:
         conn.execute(
             "UPDATE books SET cover_url = ?, cover_checked = 1, "
-            "pages = COALESCE(pages, ?) WHERE id = ?",  # never overwrite a typed value
-            (cover_url, pages, book_id),
+            "pages = COALESCE(pages, ?), "  # never overwrite a typed value
+            "pages_checked = CASE WHEN ? IS NULL THEN pages_checked ELSE 1 END "
+            "WHERE id = ?",
+            (cover_url, pages, pages, book_id),
+        )
+        return get_book(conn, book_id)
+
+
+def page_count_of(doc: dict) -> int | None:
+    median = doc.get("number_of_pages_median")
+    return median if isinstance(median, int) and 0 < median <= 100_000 else None
+
+
+@app.post("/api/books/{book_id}/pages")
+async def lookup_pages(book_id: int) -> dict:
+    """Fill in a missing page count from Open Library, once per book.
+
+    Separate from the cover lookup, so books whose cover was found before page
+    counts existed get one too. A page count typed by the user is never
+    replaced, and a book Open Library has no count for is not asked about again.
+    """
+    with db() as conn:
+        book = get_book(conn, book_id)
+    if book["pages_checked"] or book["pages"] is not None:
+        return book
+
+    title = book["title"].replace('"', "")
+    author = book["author"].replace('"', "")
+    pages = None
+    try:
+        async with httpx.AsyncClient(timeout=8, headers=OL_HEADERS) as client:
+            r = await client.get(
+                f"{OPEN_LIBRARY}/search.json",
+                params={
+                    "q": f'title:"{title}" author:"{author}"',
+                    "limit": 1,
+                    "fields": "key,number_of_pages_median",
+                },
+            )
+            r.raise_for_status()
+            docs = r.json().get("docs", [])
+            if docs:
+                pages = page_count_of(docs[0])
+    except (httpx.HTTPError, ValueError, AttributeError):
+        # Network trouble: leave unchecked so it is retried next visit.
+        return book
+
+    with db() as conn:
+        conn.execute(
+            "UPDATE books SET pages = COALESCE(pages, ?), pages_checked = 1 WHERE id = ?",
+            (pages, book_id),
         )
         return get_book(conn, book_id)
 
 
 # ---------------------------------------------------------------- cover picker
 
-OPEN_LIBRARY = "https://openlibrary.org"
-OL_HEADERS = {"User-Agent": "shelf-local/1.0"}
 WORK_FIELDS = "key,title,author_name,edition_count"
 MAX_COVER_WORKS = 3
 
