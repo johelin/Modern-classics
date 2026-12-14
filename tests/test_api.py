@@ -499,3 +499,24 @@ def test_year_range_and_null(client):
     assert client.patch(url, json={"year": -800}).status_code == 200
     assert client.patch(url, json={"year": 9999}).status_code == 422
     assert client.patch(url, json={"year": None}).json()["year"] is None
+
+
+def test_reowning_with_acquired_at_restores_original_date(client):
+    book = first_book(client)
+    url = f"/api/books/{book['id']}"
+    owned = client.patch(url, json={"owned": True}).json()
+    original = owned["acquired_at"]
+    assert original
+    assert client.patch(url, json={"owned": False}).json()["acquired_at"] is None
+    undone = client.patch(url, json={"owned": True, "acquired_at": original}).json()
+    assert undone["owned"] is True
+    assert undone["acquired_at"] == original
+
+
+def test_plain_reown_still_stamps_now(client):
+    book = first_book(client)
+    url = f"/api/books/{book['id']}"
+    client.patch(url, json={"owned": True})
+    client.patch(url, json={"owned": False})
+    again = client.patch(url, json={"owned": True}).json()
+    assert again["acquired_at"]

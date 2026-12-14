@@ -236,7 +236,7 @@ class BookIn(BaseModel):
     _check_year = field_validator("year")(_check_year)
 
 
-NULLABLE_FIELDS = {"year", "language", "pages"}
+NULLABLE_FIELDS = {"year", "language", "pages", "acquired_at"}
 
 
 class BookPatch(BaseModel):
@@ -252,6 +252,8 @@ class BookPatch(BaseModel):
     notes: str | None = Field(default=None, max_length=10_000)
     language: Language | None = None  # explicit null clears the tag
     pages: int | None = Field(default=None, gt=0, le=100_000)  # null clears it
+    # Only sent by Undo, to restore the original "Since" date.
+    acquired_at: str | None = Field(default=None, max_length=64)
 
     _strip_text = field_validator("title", "author", mode="before")(_strip)
     _check_year = field_validator("year")(_check_year)
@@ -392,7 +394,8 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         ):
             remember_seed_removed(conn, current)
         if changes.get("owned") and not current["owned"]:
-            changes["acquired_at"] = now()
+            if "acquired_at" not in changes:  # Undo supplies the original date
+                changes["acquired_at"] = now()
             changes["wishlist"] = False  # owning it takes it off the wishlist
         if changes.get("owned") is False:
             changes["acquired_at"] = None
