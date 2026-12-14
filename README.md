@@ -29,7 +29,7 @@ Then type this and press Enter:
 docker compose up -d
 ```
 
-The first time, this takes a minute or two.
+The first time, this downloads Shelf and takes a minute or two.
 
 **4. Open Shelf.** Go to <http://localhost:8080> in your browser. That's it! 🎉
 
@@ -62,7 +62,7 @@ Open a terminal in the folder again (step 3), then:
 |---|---|
 | Stop Shelf | `docker compose down` |
 | Start it again | `docker compose up -d` |
-| Get the newest version | Download the ZIP again (step 2) and **copy the `data` folder from your old Shelf folder into the new one**. Then open a terminal in the new folder and type `docker compose up -d --build` |
+| Get the newest version | `docker compose pull`, then `docker compose up -d` |
 
 Your shelf is kept when you stop, restart or update. It's the `data` folder: as long as
 you keep that folder, your shelf is safe. Deleting it deletes your shelf.
@@ -97,8 +97,9 @@ You can also browse [what others have suggested](https://github.com/johelin/Mode
   in a Docker volume (`shelf-data`); on first start the app copies it from there into
   `data/` if `data/` has no shelf yet. The old volume is mounted read-only and never changed.
 - Shortcuts: `⌘K` / `Ctrl+K` or `/` to search, `Esc` to clear.
-- Developers can also use `git clone` instead of the ZIP, and `git pull` followed by
-  `docker compose up -d --build` to update.
+- `docker compose up -d` runs the newest released version (Docker Hub image
+  `johansson99/shelf:odyssey`), not the code in the folder. To run code that isn't
+  released yet, use the dev setup under [Releases](#releases).
 
 ## Development
 
@@ -144,17 +145,24 @@ pushes it for Intel and ARM (including Apple Silicon) as `<user>/shelf:0.19.1`,
 `<user>/shelf:0.19`, `<user>/shelf:odyssey` and `<user>/shelf:latest`. It then creates the
 GitHub release, titled for example **v0.19.1 · Odyssey**.
 
-To try a released version before updating, without touching your shelf,
-`docker-compose.dev.yml` runs it next to your real one, on <http://localhost:8081>
-with its own `data-dev` folder:
+**Dev first, then production.** Merged changes are tried in dev; production only
+changes when you release. `docker-compose.dev.yml` runs next to your real shelf with its
+own project, containers, ports and data folders, so it never touches it:
 
-```sh
-SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml up -d   # leave out SHELF_TAG for the newest
-docker compose -f docker-compose.dev.yml down                     # stop it again
-```
+| To… | Type | Opens |
+|---|---|---|
+| Try what is merged on `main` (the code in this folder) | `docker compose -f docker-compose.dev.yml up -d --build` | <http://localhost:8081>, data in `data-dev` |
+| Try a published version | `SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml --profile release up -d shelf-release` | <http://localhost:8082>, data in `data-release` |
+| Stop dev | `docker compose -f docker-compose.dev.yml --profile release down` | |
 
-It starts with an empty shelf. To try it with your own books, copy your shelf first:
+Dev starts with an empty shelf. To try it with your own books, copy your shelf first:
 `mkdir -p data-dev && cp data/shelf.db data-dev/shelf.db`.
+
+When you're happy, release (tag) the version, then update production:
+`docker compose pull && docker compose up -d`. Production runs the `odyssey` tag, the
+newest release named Odyssey. When a new quarter's release name starts, change
+`odyssey` in `docker-compose.yml` to match. To go back to an earlier version:
+`SHELF_TAG=0.19.1 docker compose up -d`.
 
 To run a published version instead of building it, keep your shelf in a `data` folder
 next to where you run it:

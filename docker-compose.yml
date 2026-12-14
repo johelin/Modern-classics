@@ -1,9 +1,16 @@
+# Production: runs a released version of Shelf from Docker Hub. It changes only
+# when you release (push a version tag) and then pull:
+#   docker compose pull && docker compose up -d
+# "odyssey" is always the newest release named Odyssey. To run one exact
+# version instead, for example to go back: SHELF_TAG=0.19.1 docker compose up -d
+# To try changes before releasing them, use docker-compose.dev.yml.
+
 # Fixed project name, so Docker treats every copy of this folder as the same app.
 name: modern-classics
 
 services:
   shelf:
-    build: .
+    image: ${SHELF_IMAGE:-johansson99/shelf}:${SHELF_TAG:-odyssey}
     container_name: shelf
     # Bound to localhost only: the site is reachable from this computer, not the network.
     ports:
