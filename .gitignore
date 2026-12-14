@@ -5,7 +5,6 @@ data-dev/
 data-release/
 data-dev-postgres/
 data-postgres/
-data-k8s/
 __pycache__/
 *.pyc
 .venv/

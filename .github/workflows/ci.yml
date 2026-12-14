@@ -78,8 +78,6 @@ jobs:
           node-version: "22"
       - name: Check JavaScript syntax
         run: node --check static/app.js
-      - name: Check the Kubernetes manifests render
-        run: kubectl kustomize k8s/overlays/dev > /dev/null
 
   version:
     name: Version bumped
