@@ -4,6 +4,13 @@
 # "odyssey" is always the newest release named Odyssey. To run one exact
 # version instead, for example to go back: SHELF_TAG=0.19.1 docker compose up -d
 # To try changes before releasing them, use docker-compose.dev.yml.
+#
+# The shelf lives in Postgres (container shelf-postgres, files in the
+# data-postgres folder next to this file). On its first start Shelf copies the
+# shelf from data/shelf.db into the empty database, once, and leaves
+# data/moved-to-postgres.txt; the SQLite file is only read. Daily backups go to
+# data/backups as SQLite files. Releases before 0.19.10 ignore Postgres and
+# keep using data/shelf.db.
 
 # Fixed project name, so Docker treats every copy of this folder as the same app.
 name: modern-classics
@@ -16,13 +23,40 @@ services:
     ports:
       - "127.0.0.1:8080:8000"
     volumes:
-      # Your shelf lives in the data folder next to this file (with daily
-      # backups in data/backups). It is a normal folder, so no Docker command
-      # can delete it.
+      # The data folder next to this file: the shelf before it moved to Postgres,
+      # and the daily backups in data/backups. It is a normal folder, so no
+      # Docker command can delete it.
       - ./data:/data
       # The old Docker volume, read-only: if data/ has no shelf yet, the app
       # copies the shelf from here once at startup.
       - shelf-data:/legacy:ro
+    environment:
+      DATABASE_URL: postgresql://shelf:${SHELF_POSTGRES_PASSWORD:-shelf}@postgres:5432/shelf
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: shelf-postgres
+    # Not published on a port: only Shelf can reach it. To look inside:
+    #   docker exec -it shelf-postgres psql -U shelf
+    environment:
+      POSTGRES_USER: shelf
+      # Set SHELF_POSTGRES_PASSWORD (for example in a .env file next to this
+      # file) before the first start to choose your own; it is fixed after that.
+      POSTGRES_PASSWORD: ${SHELF_POSTGRES_PASSWORD:-shelf}
+      POSTGRES_DB: shelf
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      # A normal folder too, so no Docker command can delete the database.
+      - ./data-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shelf -d shelf"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
     restart: unless-stopped
 
 volumes:

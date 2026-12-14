@@ -64,8 +64,10 @@ Open a terminal in the folder again (step 3), then:
 | Start it again | `docker compose up -d` |
 | Get the newest version | `docker compose pull`, then `docker compose up -d` |
 
-Your shelf is kept when you stop, restart or update. It's the `data` folder: as long as
-you keep that folder, your shelf is safe. Deleting it deletes your shelf.
+Your shelf is kept when you stop, restart or update. It lives in two normal folders next
+to `docker-compose.yml`: `data-postgres` (the database) and `data` (your daily backups,
+and the shelf from before it moved into the database). As long as you keep both folders,
+your shelf is safe. Deleting them deletes your shelf.
 
 ### If something goes wrong
 
@@ -74,9 +76,15 @@ by date (for example `shelf-2026-12-14.db`). It also makes a copy before every
 **Import backup**. To go back to one:
 
 1. Stop Shelf: `docker compose down`
-2. In the `data` folder, delete `shelf.db`, then copy the backup you want from
-   `data/backups` into `data` and rename the copy to `shelf.db`.
-3. Start Shelf again: `docker compose up -d`
+2. Rename the `data-postgres` folder to `data-postgres-old` (keep it until you're sure).
+3. In the `data` folder, rename `shelf.db` to `shelf-old.db`, copy the backup you want from
+   `data/backups` into `data` and rename the copy to `shelf.db`. Then delete
+   `moved-to-postgres.txt` from the `data` folder.
+4. Start Shelf again: `docker compose up -d`. It copies the backup into a new database.
+
+If Shelf doesn't start and its log (`docker logs shelf`) says the database has no books but
+the shelf already moved there, the database folder was lost or replaced: follow the same
+steps to bring back your newest backup.
 
 ## Feedback and ideas
 
@@ -93,7 +101,8 @@ You can also browse [what others have suggested](https://github.com/johelin/Mode
   existing data.
 - Covers come from Open Library, preferring a Penguin or Vintage edition. Books without
   one get a generated cover in the series' style. Turn photo covers off in the footer.
-- Your data lives in `data/shelf.db`, mounted into the container. Older versions kept it
+- Your shelf lives in Postgres (`data-postgres`). Releases before 0.19.10 kept it in
+  `data/shelf.db`; the first start of a newer release copies it from there once. Older versions kept it
   in a Docker volume (`shelf-data`); on first start the app copies it from there into
   `data/` if `data/` has no shelf yet. The old volume is mounted read-only and never changed.
 - Shortcuts: `⌘K` / `Ctrl+K` or `/` to search, `Esc` to clear.
@@ -123,11 +132,14 @@ CI (`.github/workflows/ci.yml`) runs on pull requests to `main` and pushes to `m
 
 Shelf runs on SQLite (`data/shelf.db`) unless `DATABASE_URL` is set to a Postgres
 database (`postgresql://user:password@host:5432/dbname`, which also works for Amazon RDS).
-The dev setup already uses Postgres; production stays on SQLite until it's switched.
+Both `docker-compose.yml` (production) and the dev setup use Postgres.
 
 - **Moving over:** on its first start with an empty Postgres database, Shelf copies the
   shelf from `data/shelf.db` into it once, checks every book arrived, and only then
   starts. The SQLite file is opened read-only and never changed, so it stays as a way back.
+  It then writes `data/moved-to-postgres.txt`: from then on `data/shelf.db` is out of
+  date, so if Postgres is ever found empty, Shelf refuses to start rather than silently
+  bring back that old copy.
 - **Backups:** still every day in `data/backups`, as SQLite files. Any of them can be
   opened, or restored as `data/shelf.db`, without Postgres.
 - **Tests:** `pytest` uses SQLite. To run them on Postgres too, start a throwaway server

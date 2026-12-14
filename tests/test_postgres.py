@@ -161,3 +161,44 @@ def client_pg(tmp_path, monkeypatch, database):
     main = start(monkeypatch, tmp_path / "data", database)
     with TestClient(main.app) as c:
         yield c
+
+
+def test_move_leaves_a_marker(sqlite_shelf, monkeypatch, database):
+    data, _, _, _ = sqlite_shelf
+    main = start(monkeypatch, data, database)
+    with TestClient(main.app):
+        pass
+    marker = data / "moved-to-postgres.txt"
+    assert marker.exists() and "copied" in marker.read_text()
+
+
+def test_lost_database_is_not_silently_refilled_with_the_old_shelf(
+    sqlite_shelf, tmp_path, monkeypatch, database
+):
+    """After the move data/shelf.db is out of date: never copy it in again."""
+    import uuid
+
+    import psycopg
+
+    data, before, _, _ = sqlite_shelf
+    main = start(monkeypatch, data, database)
+    with TestClient(main.app):
+        pass
+    # The Postgres folder is lost: Shelf meets a new, empty database.
+    empty = f"shelf_test_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(TEST_URL, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{empty}"')
+    try:
+        url = database.rsplit("/", 1)[0] + f"/{empty}"
+        main = start(monkeypatch, data, url)
+        with pytest.raises(RuntimeError, match="already moved"):
+            with TestClient(main.app):
+                pass
+        # Restoring on purpose: remove the marker, and the backup is copied in.
+        (data / "moved-to-postgres.txt").unlink()
+        main = start(monkeypatch, data, url)
+        with TestClient(main.app) as c:
+            assert by_id(c) == before
+    finally:
+        with psycopg.connect(TEST_URL, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{empty}" WITH (FORCE)')
