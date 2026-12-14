@@ -1,9 +1,13 @@
 """Shelf — a personal tracker for Penguin Random House classics.
 
-Runs a small FastAPI app backed by SQLite. Book state (owned, wishlist,
-read, rating, notes) is stored in /data/shelf.db. docker-compose.yml mounts
-the project's data/ folder there, so the shelf lives on the host and no Docker
-command can delete it. Daily backups go to data/backups.
+Runs a small FastAPI app backed by SQLite, or by Postgres when DATABASE_URL is
+set. Book state (owned, wishlist, read, rating, notes) is stored in
+/data/shelf.db. docker-compose.yml mounts the project's data/ folder there, so
+the shelf lives on the host and no Docker command can delete it. Daily backups
+go to data/backups, as SQLite files, with either database.
+
+With Postgres, the first start copies the shelf from /data/shelf.db into the
+empty database once; the SQLite file is only read, never changed.
 """
 
 from __future__ import annotations
@@ -19,9 +23,11 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator
 
 import goodreads
@@ -39,6 +45,13 @@ BACKUP_CHECK_SECONDS = 3600
 # Where the shelf lived before it moved to the data/ folder (the old Docker
 # volume, mounted read-only). Copied over once if the new database is missing.
 LEGACY_DB = Path(os.environ.get("SHELF_LEGACY_DB", "/legacy/shelf.db"))
+# postgresql://user:password@host:5432/dbname: use Postgres instead of SQLite.
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+IntegrityError = (sqlite3.IntegrityError, psycopg.IntegrityError)
+DatabaseError = (sqlite3.Error, psycopg.Error)
+# The same order as SQLite's byte-wise sort, whatever Postgres's locale is.
+BY_AUTHOR_TITLE = 'author COLLATE "C", title COLLATE "C"' if POSTGRES else "author, title"
 SERIES = ("Penguin Classics", "Penguin Modern Classics", "Vintage Classics")
 
 Series = Literal["Penguin Classics", "Penguin Modern Classics", "Vintage Classics"]
@@ -49,8 +62,42 @@ Language = Literal["sv", "en"]
 # ---------------------------------------------------------------- database
 
 
+class PostgresConnection:
+    """Lets the app's SQLite-style SQL (? placeholders, 0/1 flags) run on Postgres."""
+
+    def __init__(self, conn: psycopg.Connection):
+        self.conn = conn
+
+    @staticmethod
+    def _sql(sql: str) -> str:
+        return sql.replace("?", "%s")
+
+    @staticmethod
+    def _params(params) -> tuple:
+        # Flags are INTEGER columns, as in SQLite: store True/False as 1/0.
+        return tuple(int(p) if isinstance(p, bool) else p for p in params)
+
+    def execute(self, sql: str, params=()):
+        cur = self.conn.cursor()
+        cur.execute(self._sql(sql), self._params(params))
+        return cur
+
+    def executemany(self, sql: str, seq) -> None:
+        with self.conn.cursor() as cur:
+            cur.executemany(self._sql(sql), [self._params(p) for p in seq])
+
+
+def pg_connect() -> psycopg.Connection:
+    # Client-side binding, like SQLite: "? IS NULL" needs no type for the value.
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row, cursor_factory=psycopg.ClientCursor)
+
+
 @contextmanager
 def db():
+    if POSTGRES:
+        with pg_connect() as conn:  # commits on success, rolls back on an error
+            yield PostgresConnection(conn)
+        return
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
@@ -87,14 +134,112 @@ def migrate_legacy_db() -> bool:
     return True
 
 
+COLUMNS = (
+    "id",
+    "title",
+    "author",
+    "series",
+    "year",
+    "owned",
+    "wishlist",
+    "read_state",
+    "rating",
+    "notes",
+    "cover_url",
+    "cover_checked",
+    "custom",
+    "language",
+    "pages",
+    "pages_checked",
+    "cover_choice",
+    "acquired_at",
+    "updated_at",
+)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS books (
+    id            {id},
+    title         TEXT NOT NULL,
+    author        TEXT NOT NULL,
+    series        TEXT NOT NULL,
+    year          INTEGER,
+    owned         INTEGER NOT NULL DEFAULT 0,
+    wishlist      INTEGER NOT NULL DEFAULT 0,
+    read_state    TEXT NOT NULL DEFAULT 'unread',
+    rating        {rating} NOT NULL DEFAULT 0,
+    notes         TEXT NOT NULL DEFAULT '',
+    cover_url     TEXT,
+    cover_checked INTEGER NOT NULL DEFAULT 0,
+    custom        INTEGER NOT NULL DEFAULT 0,
+    language      TEXT,
+    pages         INTEGER,
+    pages_checked INTEGER NOT NULL DEFAULT 0,
+    cover_choice  INTEGER,
+    acquired_at   TEXT,
+    updated_at    TEXT,
+    UNIQUE (title, author, series)
+)
+"""
+# SQLite's INTEGER column keeps 4.25 as a real number; Postgres needs a real type.
+SQLITE_SCHEMA = SCHEMA.format(id="INTEGER PRIMARY KEY AUTOINCREMENT", rating="INTEGER")
+POSTGRES_SCHEMA = SCHEMA.format(
+    id="INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY", rating="DOUBLE PRECISION"
+)
+# Original keys of starter books the user removed or renamed, so the seed merge
+# does not bring them back.
+SEED_SKIP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS seed_skip (
+    title  TEXT NOT NULL,
+    author TEXT NOT NULL,
+    series TEXT NOT NULL,
+    PRIMARY KEY (title, author, series)
+)
+"""
+
+
+def _pg_has_shelf(conn) -> bool:
+    return conn.execute("SELECT to_regclass('books') AS t").fetchone()["t"] is not None
+
+
+def _pg_to_sqlite(dest: Path) -> bool:
+    """Write the Postgres shelf to a new SQLite file (a backup), via a temp file."""
+    with db() as conn:
+        if not _pg_has_shelf(conn):
+            return False
+        books = conn.execute(f"SELECT {', '.join(COLUMNS)} FROM books ORDER BY id").fetchall()
+        skips = conn.execute("SELECT title, author, series FROM seed_skip").fetchall()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    target = sqlite3.connect(tmp)
+    try:
+        target.execute(SQLITE_SCHEMA)
+        target.execute(SEED_SKIP_SCHEMA)
+        marks = ", ".join("?" * len(COLUMNS))
+        target.executemany(
+            f"INSERT INTO books ({', '.join(COLUMNS)}) VALUES ({marks})",
+            [tuple(b[c] for c in COLUMNS) for b in books],
+        )
+        target.executemany(
+            "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?)",
+            [(s["title"], s["author"], s["series"]) for s in skips],
+        )
+        target.commit()
+    finally:
+        target.close()
+    tmp.replace(dest)
+    return True
+
+
 def backup_db(kind: str = "daily") -> Path | None:
     """Save a copy of the shelf in BACKUP_DIR and prune old copies.
 
     "daily" makes at most one copy per day (shelf-YYYY-MM-DD.db); any other
     kind is timestamped (shelf-YYYY-MM-DDTHHMMSS-<kind>.db). The newest
-    KEEP_BACKUPS of each kind are kept.
+    KEEP_BACKUPS of each kind are kept. With Postgres the copy is a SQLite
+    file too, so any backup can be opened, or restored, as data/shelf.db.
     """
-    if not DB_PATH.exists():
+    if not POSTGRES and not DB_PATH.exists():
         return None
     stamp = datetime.now(UTC)
     if kind == "daily":
@@ -105,7 +250,11 @@ def backup_db(kind: str = "daily") -> Path | None:
     else:
         dest = BACKUP_DIR / f"shelf-{stamp:%Y-%m-%dT%H%M%S}-{kind}.db"
         pattern = f"shelf-*-{kind}.db"
-    _copy_db(DB_PATH, dest)
+    if POSTGRES:
+        if not _pg_to_sqlite(dest):
+            return None  # no shelf in Postgres yet
+    else:
+        _copy_db(DB_PATH, dest)
     for old in sorted(BACKUP_DIR.glob(pattern))[:-KEEP_BACKUPS]:
         old.unlink(missing_ok=True)
     return dest
@@ -115,40 +264,76 @@ async def backup_loop() -> None:
     while True:
         try:
             await asyncio.to_thread(backup_db)
-        except (OSError, sqlite3.Error) as err:
+        except (OSError, *DatabaseError) as err:
             print(f"shelf: daily backup failed: {err}", flush=True)
         await asyncio.sleep(BACKUP_CHECK_SECONDS)
+
+
+def _seed(conn) -> None:
+    """Merge the seed list in: new seed titles appear, existing state is kept."""
+    conn.executemany(
+        "INSERT INTO books (title, author, series, year, updated_at) "
+        "SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS ("
+        "SELECT 1 FROM seed_skip WHERE title = ? AND author = ? AND series = ?) "
+        "ON CONFLICT (title, author, series) DO NOTHING",
+        [(b[0], b[1], b[2], b[3], now(), b[0], b[1], b[2]) for b in SEED_BOOKS],
+    )
+
+
+def copy_sqlite_into_postgres(conn) -> int:
+    """Copy the shelf from DB_PATH into an empty Postgres database, once.
+
+    The SQLite file is opened read-only and never changed. Returns the number
+    of books copied; raises (so nothing is saved) if the counts don't match.
+    """
+    if conn.execute("SELECT 1 FROM books LIMIT 1").fetchone() or not DB_PATH.exists():
+        return 0
+    source = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    source.row_factory = sqlite3.Row
+    try:
+        tables = {r["name"] for r in source.execute("SELECT name FROM sqlite_master")}
+        if "books" not in tables:
+            return 0
+        present = {r["name"] for r in source.execute("PRAGMA table_info(books)")}
+        cols = [c for c in COLUMNS if c in present]  # older shelves lack newer columns
+        books = source.execute(f"SELECT {', '.join(cols)} FROM books").fetchall()
+        skips = (
+            source.execute("SELECT title, author, series FROM seed_skip").fetchall()
+            if "seed_skip" in tables
+            else []
+        )
+    finally:
+        source.close()
+    conn.executemany(
+        f"INSERT INTO books ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+        [tuple(b) for b in books],
+    )
+    conn.executemany(
+        "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        [tuple(s) for s in skips],
+    )
+    # New books must get ids after the copied ones.
+    conn.execute(
+        "SELECT setval(pg_get_serial_sequence('books', 'id'), "
+        "(SELECT COALESCE(MAX(id), 0) + 1 FROM books), false)"
+    )
+    copied = conn.execute("SELECT COUNT(*) AS n FROM books").fetchone()["n"]
+    if copied != len(books):
+        raise RuntimeError(f"copied {copied} of {len(books)} books into Postgres; stopping")
+    print(f"shelf: copied {copied} books from {DB_PATH} into Postgres", flush=True)
+    return copied
 
 
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with db() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS books (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                title         TEXT NOT NULL,
-                author        TEXT NOT NULL,
-                series        TEXT NOT NULL,
-                year          INTEGER,
-                owned         INTEGER NOT NULL DEFAULT 0,
-                wishlist      INTEGER NOT NULL DEFAULT 0,
-                read_state    TEXT NOT NULL DEFAULT 'unread',
-                rating        INTEGER NOT NULL DEFAULT 0,
-                notes         TEXT NOT NULL DEFAULT '',
-                cover_url     TEXT,
-                cover_checked INTEGER NOT NULL DEFAULT 0,
-                custom        INTEGER NOT NULL DEFAULT 0,
-                language      TEXT,
-                pages         INTEGER,
-                pages_checked INTEGER NOT NULL DEFAULT 0,
-                cover_choice  INTEGER,
-                acquired_at   TEXT,
-                updated_at    TEXT,
-                UNIQUE (title, author, series)
-            )
-            """
-        )
+        if POSTGRES:
+            conn.execute(POSTGRES_SCHEMA)
+            conn.execute(SEED_SKIP_SCHEMA)
+            copy_sqlite_into_postgres(conn)
+            _seed(conn)
+            return
+        conn.execute(SQLITE_SCHEMA)
         # Databases created before these columns existed need them added.
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(books)")}
         for column, kind in (
@@ -159,28 +344,11 @@ def init_db() -> None:
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE books ADD COLUMN {column} {kind}")
-        # Original keys of starter books the user removed or renamed, so the
-        # seed merge below does not bring them back.
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS seed_skip (
-                title  TEXT NOT NULL,
-                author TEXT NOT NULL,
-                series TEXT NOT NULL,
-                PRIMARY KEY (title, author, series)
-            )
-            """
-        )
-        # Merge the seed list in: new seed titles appear, existing state is kept.
-        conn.executemany(
-            "INSERT OR IGNORE INTO books (title, author, series, year, updated_at) "
-            "SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS ("
-            "SELECT 1 FROM seed_skip WHERE title = ? AND author = ? AND series = ?)",
-            [(b[0], b[1], b[2], b[3], now(), b[0], b[1], b[2]) for b in SEED_BOOKS],
-        )
+        conn.execute(SEED_SKIP_SCHEMA)
+        _seed(conn)
 
 
-def row_to_dict(row: sqlite3.Row) -> dict:
+def row_to_dict(row) -> dict:
     d = dict(row)
     # The rating column has INTEGER affinity, so SQLite stores 4.25 as REAL
     # and 4.0 as 4; both come back as plain numbers.
@@ -189,17 +357,17 @@ def row_to_dict(row: sqlite3.Row) -> dict:
     return d
 
 
-def get_book(conn: sqlite3.Connection, book_id: int) -> dict:
+def get_book(conn, book_id: int) -> dict:
     row = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Book not found")
     return row_to_dict(row)
 
 
-def remember_seed_removed(conn: sqlite3.Connection, book: dict) -> None:
+def remember_seed_removed(conn, book: dict) -> None:
     """Record a starter book's original key so init_db does not re-add it."""
     conn.execute(
-        "INSERT OR IGNORE INTO seed_skip (title, author, series) VALUES (?, ?, ?)",
+        "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
         (book["title"], book["author"], book["series"]),
     )
 
@@ -300,7 +468,7 @@ app = FastAPI(title="Shelf", lifespan=lifespan)
 @app.get("/api/books")
 def list_books() -> list[dict]:
     with db() as conn:
-        rows = conn.execute("SELECT * FROM books ORDER BY author, title").fetchall()
+        rows = conn.execute(f"SELECT * FROM books ORDER BY {BY_AUTHOR_TITLE}").fetchall()
         return [row_to_dict(r) for r in rows]
 
 
@@ -318,7 +486,9 @@ async def lookup_books(q: str = Query(min_length=MIN_LOOKUP_CHARS, max_length=50
     words = goodreads.norm(q).split()
     wanted_keys = goodreads.title_keys(q)
     with db() as conn:
-        rows = conn.execute("SELECT id, title, author, series FROM books ORDER BY author, title")
+        rows = conn.execute(
+            f"SELECT id, title, author, series FROM books ORDER BY {BY_AUTHOR_TITLE}"
+        )
         local = [
             dict(r)
             for r in rows
@@ -368,14 +538,14 @@ def add_book(book: BookIn) -> dict:
         if same:
             raise HTTPException(409, "That book is already on the list")
         try:
-            cur = conn.execute(
+            new_id = conn.execute(
                 "INSERT INTO books (title, author, series, year, custom, updated_at) "
-                "VALUES (?, ?, ?, ?, 1, ?)",
+                "VALUES (?, ?, ?, ?, 1, ?) RETURNING id",
                 (book.title.strip(), book.author.strip(), book.series, book.year, now()),
-            )
-        except sqlite3.IntegrityError as err:
+            ).fetchone()["id"]
+        except IntegrityError as err:
             raise HTTPException(409, "That book is already on the list") from err
-        return get_book(conn, cur.lastrowid)
+        return get_book(conn, new_id)
 
 
 @app.patch("/api/books/{book_id}")
@@ -414,7 +584,7 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         cols = ", ".join(f"{k} = ?" for k in changes)
         try:
             conn.execute(f"UPDATE books SET {cols} WHERE id = ?", (*changes.values(), book_id))
-        except sqlite3.IntegrityError as err:
+        except IntegrityError as err:
             raise HTTPException(
                 409, "Another book already has that title, author and series"
             ) from err

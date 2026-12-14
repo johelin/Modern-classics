@@ -1,12 +1,13 @@
 [project]
 name = "shelf"
-version = "0.19.9"
+version = "0.19.10"
 description = "Personal tracker for Penguin Classics, Penguin Modern Classics and Vintage Classics."
 requires-python = ">=3.13"
 dependencies = [
     "fastapi==0.115.6",
     "uvicorn[standard]==0.34.0",
     "httpx==0.28.1",
+    "psycopg[binary]==3.3.10",
 ]
 
 [dependency-groups]

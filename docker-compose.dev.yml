@@ -14,6 +14,13 @@
 # Both start with an empty shelf. To try one with your own books, copy (never
 # move) your shelf into its data folder first, for example:
 #   mkdir -p data-dev && cp data/shelf.db data-dev/shelf.db
+#
+# shelf-dev keeps its books in Postgres (postgres-dev, data in data-dev-postgres).
+# On its first start it copies data-dev/shelf.db into the empty database once;
+# the SQLite file is only read. Daily backups still go to data-dev/backups, as
+# SQLite files. To start over from data-dev/shelf.db, stop dev and delete the
+# data-dev-postgres folder (dev only: it never holds your real shelf).
+# To look inside: docker exec -it shelf-dev-postgres psql -U shelf
 name: shelf-dev
 
 services:
@@ -26,6 +33,29 @@ services:
       - "127.0.0.1:8081:8000"
     volumes:
       - ./data-dev:/data
+    environment:
+      DATABASE_URL: postgresql://shelf:shelf-dev@postgres-dev:5432/shelf
+    depends_on:
+      postgres-dev:
+        condition: service_healthy
+
+  postgres-dev:
+    image: postgres:17-alpine
+    container_name: shelf-dev-postgres
+    # Not published on a port: only shelf-dev can reach it. The password is for
+    # this dev database only.
+    environment:
+      POSTGRES_USER: shelf
+      POSTGRES_PASSWORD: shelf-dev
+      POSTGRES_DB: shelf
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./data-dev-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shelf -d shelf"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   shelf-release:
     profiles: [release]

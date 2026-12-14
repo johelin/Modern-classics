@@ -3,6 +3,7 @@ data/*
 !data/.gitkeep
 data-dev/
 data-release/
+data-dev-postgres/
 __pycache__/
 *.pyc
 .venv/

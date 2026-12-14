@@ -173,6 +173,7 @@ def test_open_library_down_gives_a_clear_error(client, monkeypatch):
     assert r.status_code == 502 and "Open Library" in r.json()["detail"]
 
 
+@pytest.mark.sqlite_only
 def test_old_database_gets_the_cover_choice_column(tmp_path, monkeypatch):
     db_path = tmp_path / "data" / "shelf.db"
     db_path.parent.mkdir()
