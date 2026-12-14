@@ -1,6 +1,6 @@
 [project]
 name = "shelf"
-version = "0.19.0"
+version = "0.19.1"
 description = "Personal tracker for Penguin Classics, Penguin Modern Classics and Vintage Classics."
 requires-python = ">=3.13"
 dependencies = [
@@ -14,6 +14,12 @@ dev = [
     "pytest==8.3.4",
     "ruff==0.8.4",
 ]
+
+[tool.shelf]
+# Releases are named after a book, one title per quarter (like Apple names
+# macOS versions after places). A new title starts a new minor version;
+# changes within the quarter bump the patch number (0.19.1, 0.19.2, ...).
+release-name = "Odyssey"
 
 [tool.ruff]
 line-length = 100
