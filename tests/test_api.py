@@ -464,6 +464,43 @@ def test_old_database_without_pages_column_is_migrated(tmp_path, monkeypatch):
         assert c.patch(f"/api/books/{old['id']}", json={"pages": 99}).json()["pages"] == 99
 
 
+def test_import_rejects_blank_title_or_author(client):
+    before = len(client.get("/api/books").json())
+    for bad in (
+        {"title": "", "author": "A", "series": "Penguin Classics"},
+        {"title": "T", "author": "   ", "series": "Penguin Classics"},
+        {"title": "   ", "author": "A", "series": "Penguin Classics"},
+    ):
+        assert client.post("/api/import", json=[bad]).status_code == 422
+    assert len(client.get("/api/books").json()) == before
+
+
+def test_import_strips_title_and_author(client):
+    item = {"title": "  Imported  ", "author": " Someone ", "series": "Penguin Classics"}
+    assert client.post("/api/import", json=[item]).status_code == 200
+    books = client.get("/api/books").json()
+    assert any(b["title"] == "Imported" and b["author"] == "Someone" for b in books)
+
+
+def test_huge_year_is_rejected_with_422(client):
+    huge = 10**30
+    new = {"title": "T", "author": "A", "series": "Penguin Classics", "year": huge}
+    assert client.post("/api/books", json=new).status_code == 422
+    book = first_book(client)
+    assert client.patch(f"/api/books/{book['id']}", json={"year": huge}).status_code == 422
+    item = {"title": "T", "author": "A", "series": "Penguin Classics", "year": huge}
+    assert client.post("/api/import", json=[item]).status_code == 422
+
+
+def test_year_range_and_null(client):
+    book = first_book(client)
+    url = f"/api/books/{book['id']}"
+    assert client.patch(url, json={"year": 1984}).json()["year"] == 1984
+    assert client.patch(url, json={"year": -800}).status_code == 200
+    assert client.patch(url, json={"year": 9999}).status_code == 422
+    assert client.patch(url, json={"year": None}).json()["year"] is None
+
+
 def test_reowning_with_acquired_at_restores_original_date(client):
     book = first_book(client)
     url = f"/api/books/{book['id']}"

@@ -207,6 +207,20 @@ def remember_seed_removed(conn: sqlite3.Connection, book: dict) -> None:
 # ---------------------------------------------------------------- models
 
 
+# Earliest seed year is -1200 (BC); nothing can be published after this year.
+YEAR_MIN = -5000
+
+
+def _year_max() -> int:
+    return datetime.now().year
+
+
+def _check_year(value):
+    if value is not None and not YEAR_MIN <= value <= _year_max():
+        raise ValueError(f"year must be between {YEAR_MIN} and {_year_max()}")
+    return value
+
+
 def _strip(value):
     return value.strip() if isinstance(value, str) else value
 
@@ -219,6 +233,7 @@ class BookIn(BaseModel):
 
     # Strip before the length checks so whitespace-only values are rejected.
     _strip_text = field_validator("title", "author", mode="before")(_strip)
+    _check_year = field_validator("year")(_check_year)
 
 
 NULLABLE_FIELDS = {"year", "language", "pages", "acquired_at"}
@@ -241,11 +256,12 @@ class BookPatch(BaseModel):
     acquired_at: str | None = Field(default=None, max_length=64)
 
     _strip_text = field_validator("title", "author", mode="before")(_strip)
+    _check_year = field_validator("year")(_check_year)
 
 
 class ImportItem(BaseModel):
-    title: str
-    author: str
+    title: str = Field(min_length=1, max_length=300)
+    author: str = Field(min_length=1, max_length=200)
     series: Series
     year: int | None = None
     owned: bool = False
@@ -257,6 +273,10 @@ class ImportItem(BaseModel):
     pages: int | None = Field(default=None, gt=0, le=100_000)
     cover_choice: int | None = Field(default=None, gt=0)
     acquired_at: str | None = None
+
+    # Same rule as BookIn: blank titles/authors are rejected, not imported.
+    _strip_text = field_validator("title", "author", mode="before")(_strip)
+    _check_year = field_validator("year")(_check_year)
 
 
 # ---------------------------------------------------------------- app
