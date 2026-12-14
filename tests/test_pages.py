@@ -76,7 +76,7 @@ def test_books_whose_cover_was_already_found_still_get_pages(client, open_librar
     book = first_book(client)
     import main
 
-    with sqlite3.connect(main.DB_PATH) as conn:
+    with main.db() as conn:
         conn.execute("UPDATE books SET cover_checked = 1 WHERE id = ?", (book["id"],))
     r = client.post(f"/api/books/{book['id']}/pages").json()
     assert r["pages"] == 320
@@ -142,6 +142,7 @@ def test_cover_lookup_that_finds_pages_marks_them_checked(client, open_library):
     assert r["pages"] == 320 and r["pages_checked"] is True
 
 
+@pytest.mark.sqlite_only
 def test_older_database_gets_the_column_and_keeps_its_data(tmp_path, monkeypatch):
     db = tmp_path / "shelf.db"
     monkeypatch.setenv("SHELF_DB", str(db))

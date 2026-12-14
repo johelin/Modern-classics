@@ -243,6 +243,7 @@ def test_language_survives_export_and_import(client):
     assert client.get("/api/books").json()[0]["language"] == "sv"
 
 
+@pytest.mark.sqlite_only
 def test_old_database_without_language_column_is_migrated(tmp_path, monkeypatch):
     import sqlite3
 
@@ -433,6 +434,7 @@ def test_pages_survive_export_and_import(client):
     assert client.get("/api/books").json()[0]["pages"] == 211
 
 
+@pytest.mark.sqlite_only
 def test_old_database_without_pages_column_is_migrated(tmp_path, monkeypatch):
     import sqlite3
 
@@ -520,3 +522,11 @@ def test_plain_reown_still_stamps_now(client):
     client.patch(url, json={"owned": False})
     again = client.patch(url, json={"owned": True}).json()
     assert again["acquired_at"]
+
+
+def test_runs_on_the_database_the_test_run_asks_for(client):
+    import os
+
+    import main
+
+    assert main.POSTGRES == bool(os.environ.get("SHELF_TEST_DATABASE_URL", "").strip())

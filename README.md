@@ -119,6 +119,26 @@ CI (`.github/workflows/ci.yml`) runs on pull requests to `main` and pushes to `m
   changes within a quarter (0.19.1, 0.19.2, ...), the minor number when a new quarter's
   release name starts (0.20.0).
 
+### Postgres
+
+Shelf runs on SQLite (`data/shelf.db`) unless `DATABASE_URL` is set to a Postgres
+database (`postgresql://user:password@host:5432/dbname`, which also works for Amazon RDS).
+The dev setup already uses Postgres; production stays on SQLite until it's switched.
+
+- **Moving over:** on its first start with an empty Postgres database, Shelf copies the
+  shelf from `data/shelf.db` into it once, checks every book arrived, and only then
+  starts. The SQLite file is opened read-only and never changed, so it stays as a way back.
+- **Backups:** still every day in `data/backups`, as SQLite files. Any of them can be
+  opened, or restored as `data/shelf.db`, without Postgres.
+- **Tests:** `pytest` uses SQLite. To run them on Postgres too, start a throwaway server
+  and point `SHELF_TEST_DATABASE_URL` at it (each test gets its own database there, which
+  is dropped afterwards). CI does both.
+
+```sh
+docker run -d --name shelf-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
+SHELF_TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/postgres pytest
+```
+
 ### Releases
 
 Releases are named after a book, one title per quarter, the way Apple names macOS
@@ -155,7 +175,7 @@ own project, containers, ports and data folders, so it never touches it:
 | Try a published version | `SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml --profile release up -d shelf-release` | <http://localhost:8082>, data in `data-release` |
 | Stop dev | `docker compose -f docker-compose.dev.yml --profile release down` | |
 
-Dev starts with an empty shelf. To try it with your own books, copy your shelf first:
+Dev runs on Postgres (see above), and starts with an empty shelf. To try it with your own books, copy your shelf first:
 `mkdir -p data-dev && cp data/shelf.db data-dev/shelf.db`.
 
 When you're happy, release (tag) the version, then update production:

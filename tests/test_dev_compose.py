@@ -40,14 +40,19 @@ def test_dev_builds_this_folder_and_can_run_a_release():
 
 def test_dev_has_its_own_project_containers_ports_and_data():
     assert values(DEV, "name") == {"shelf-dev"} and values(MAIN, "name") == {"modern-classics"}
-    assert values(DEV, "container_name") == {"shelf-dev", "shelf-release"}
+    assert values(DEV, "container_name") == {"shelf-dev", "shelf-dev-postgres", "shelf-release"}
     assert values(DEV, "container_name").isdisjoint(values(MAIN, "container_name"))
-    assert ports(DEV) == {"8081", "8082"}
-    assert mounts(DEV) == {"./data-dev", "./data-release"}
+    assert ports(DEV) == {"8081", "8082"}  # Postgres is not published
+    assert mounts(DEV) == {"./data-dev", "./data-dev-postgres", "./data-release"}
     assert mounts(DEV).isdisjoint(mounts(MAIN))
 
 
+def test_dev_runs_on_postgres_and_production_does_not_yet():
+    assert "DATABASE_URL: postgresql://" in DEV and "@postgres-dev:5432/" in DEV
+    assert "DATABASE_URL" not in MAIN
+
+
 def test_dev_data_folders_are_kept_out_of_git_and_images():
-    for folder in ("data-dev", "data-release"):
+    for folder in ("data-dev", "data-release", "data-dev-postgres"):
         assert f"{folder}/" in (ROOT / ".gitignore").read_text().splitlines()
         assert folder in (ROOT / ".dockerignore").read_text().splitlines()

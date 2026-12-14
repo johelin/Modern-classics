@@ -8,6 +8,9 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# Checks SQLite files and the legacy volume directly.
+pytestmark = pytest.mark.sqlite_only
+
 
 @pytest.fixture
 def app_env(tmp_path, monkeypatch):
