@@ -30,7 +30,7 @@ from books_seed import SEED_BOOKS
 BASE_DIR = Path(__file__).parent
 DB_PATH = Path(os.environ.get("SHELF_DB", BASE_DIR / "data" / "shelf.db"))
 # "key" must be requested too, or Open Library leaves the editions list empty.
-COVER_FIELDS = "key,cover_i,editions,editions.cover_i"
+COVER_FIELDS = "key,cover_i,editions,editions.cover_i,number_of_pages_median"
 BACKUP_DIR = DB_PATH.parent / "backups"
 KEEP_BACKUPS = 14  # per kind: daily, and before-import
 BACKUP_CHECK_SECONDS = 3600
@@ -138,6 +138,7 @@ def init_db() -> None:
                 cover_checked INTEGER NOT NULL DEFAULT 0,
                 custom        INTEGER NOT NULL DEFAULT 0,
                 language      TEXT,
+                pages         INTEGER,
                 cover_choice  INTEGER,
                 acquired_at   TEXT,
                 updated_at    TEXT,
@@ -147,7 +148,11 @@ def init_db() -> None:
         )
         # Databases created before these columns existed need them added.
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(books)")}
-        for column, kind in (("language", "TEXT"), ("cover_choice", "INTEGER")):
+        for column, kind in (
+            ("language", "TEXT"),
+            ("pages", "INTEGER"),
+            ("cover_choice", "INTEGER"),
+        ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE books ADD COLUMN {column} {kind}")
         # Original keys of starter books the user removed or renamed, so the
@@ -212,7 +217,7 @@ class BookIn(BaseModel):
     _strip_text = field_validator("title", "author", mode="before")(_strip)
 
 
-NULLABLE_FIELDS = {"year", "language"}
+NULLABLE_FIELDS = {"year", "language", "pages"}
 
 
 class BookPatch(BaseModel):
@@ -227,6 +232,7 @@ class BookPatch(BaseModel):
     rating: float | None = Field(default=None, ge=0, le=5, multiple_of=0.25)
     notes: str | None = Field(default=None, max_length=10_000)
     language: Language | None = None  # explicit null clears the tag
+    pages: int | None = Field(default=None, gt=0, le=100_000)  # null clears it
 
     _strip_text = field_validator("title", "author", mode="before")(_strip)
 
@@ -242,6 +248,7 @@ class ImportItem(BaseModel):
     rating: float = Field(default=0, ge=0, le=5, multiple_of=0.25)
     notes: str = ""
     language: Language | None = None
+    pages: int | None = Field(default=None, gt=0, le=100_000)
     cover_choice: int | None = Field(default=None, gt=0)
     acquired_at: str | None = None
 
@@ -403,6 +410,7 @@ async def lookup_cover(book_id: int) -> dict:
     title = book["title"].replace('"', "")
     author = book["author"].replace('"', "")
     cover_id = None
+    pages = None
     try:
         headers = {"User-Agent": "shelf-local/1.0"}
         async with httpx.AsyncClient(timeout=8, headers=headers) as client:
@@ -418,6 +426,9 @@ async def lookup_cover(book_id: int) -> dict:
                 docs = r.json().get("docs", [])
                 if not docs:
                     continue
+                median = docs[0].get("number_of_pages_median")
+                if pages is None and isinstance(median, int) and 0 < median <= 100_000:
+                    pages = median
                 editions = docs[0].get("editions", {}).get("docs", [])
                 if "publisher:" in query and editions and editions[0].get("cover_i"):
                     cover_id = editions[0]["cover_i"]
@@ -432,8 +443,9 @@ async def lookup_cover(book_id: int) -> dict:
 
     with db() as conn:
         conn.execute(
-            "UPDATE books SET cover_url = ?, cover_checked = 1 WHERE id = ?",
-            (cover_url, book_id),
+            "UPDATE books SET cover_url = ?, cover_checked = 1, "
+            "pages = COALESCE(pages, ?) WHERE id = ?",  # never overwrite a typed value
+            (cover_url, pages, book_id),
         )
         return get_book(conn, book_id)
 
@@ -562,9 +574,10 @@ def export_books() -> dict:
     with db() as conn:
         rows = conn.execute(
             "SELECT title, author, series, year, owned, wishlist, read_state, rating, "
-            "notes, language, cover_choice, acquired_at FROM books "
+            "notes, language, pages, cover_choice, acquired_at FROM books "
             "WHERE owned = 1 OR wishlist = 1 OR rating > 0 OR read_state != 'unread' "
-            "OR notes != '' OR language IS NOT NULL OR cover_choice IS NOT NULL OR custom = 1"
+            "OR notes != '' OR language IS NOT NULL OR pages IS NOT NULL "
+            "OR cover_choice IS NOT NULL OR custom = 1"
         ).fetchall()
     return {
         "exported_at": now(),
@@ -587,7 +600,8 @@ def import_books(items: list[ImportItem]) -> dict:
             )
             conn.execute(
                 "UPDATE books SET owned = ?, wishlist = ?, read_state = ?, rating = ?, "
-                "notes = ?, language = ?, acquired_at = ?, updated_at = ? "
+                "notes = ?, language = ?, pages = COALESCE(?, pages), acquired_at = ?, "
+                "updated_at = ? "
                 "WHERE title = ? AND author = ? AND series = ?",
                 (
                     it.owned,
@@ -596,6 +610,7 @@ def import_books(items: list[ImportItem]) -> dict:
                     it.rating,
                     it.notes,
                     it.language,
+                    it.pages,
                     it.acquired_at,
                     now(),
                     it.title,

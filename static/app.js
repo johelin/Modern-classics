@@ -401,6 +401,7 @@ function renderDetail(b) {
     <div class="detail-main">
       <div>
         <span class="pill" style="--c:var(${seriesVar(b.series)})"><span class="dot"></span>${esc(b.series)}${b.year != null ? ` · ${fmtYear(b.year)}` : ""}</span>
+        ${b.pages ? `<span class="meta-line">${b.pages} pages</span>` : ""}
         <h2 style="margin-top:.9rem">${esc(b.title)}</h2>
         <p class="by"><button type="button" class="author-link" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</button></p>
       </div>
@@ -443,6 +444,7 @@ function renderDetail(b) {
             <label>Series<select name="series">${SERIES.slice(1).map(s => `<option ${s.id === b.series ? "selected" : ""}>${s.id}</option>`).join("")}</select></label>
             <label>Year<input name="year" type="number" value="${b.year ?? ""}"></label>
           </div>
+          <label>Pages<input name="pages" type="number" min="1" max="100000" value="${b.pages ?? ""}" placeholder="Unknown"></label>
           <button class="btn btn-ghost" type="submit">Save details</button>
         </form>
       </details>
@@ -524,6 +526,7 @@ $("#detail").addEventListener("submit", e => {
     author: f.get("author").trim(),
     series: f.get("series"),
     year: f.get("year") === "" ? null : Number(f.get("year")),
+    pages: f.get("pages") === "" ? null : Number(f.get("pages")),
   }, { message: "Details saved" }).then(() => render());
 });
 
