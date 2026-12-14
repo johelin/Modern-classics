@@ -1,5 +1,6 @@
 .git
 .idea
 data
+data-dev
 __pycache__
 *.pyc
