@@ -1,0 +1,24 @@
+# Runs a released version of Shelf from Docker Hub, next to your real shelf,
+# so you can try a release before you update. It never touches your real shelf:
+# it has its own project name, container, port (8081) and data folder (data-dev).
+#
+#   SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml up -d   # a version
+#   docker compose -f docker-compose.dev.yml up -d                    # the newest
+#   docker compose -f docker-compose.dev.yml down                     # stop it
+#
+# Then open http://localhost:8081. It starts with an empty shelf. To try it with
+# your own books, copy (never move) your shelf into data-dev first:
+#
+#   mkdir -p data-dev && cp data/shelf.db data-dev/shelf.db
+name: shelf-dev
+
+services:
+  shelf-dev:
+    image: ${SHELF_IMAGE:-johansson99/shelf}:${SHELF_TAG:-latest}
+    # Always fetch the tag from Docker Hub, so "latest" really is the newest.
+    pull_policy: always
+    container_name: shelf-dev
+    ports:
+      - "127.0.0.1:8081:8000"
+    volumes:
+      - ./data-dev:/data

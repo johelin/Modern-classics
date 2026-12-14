@@ -144,6 +144,18 @@ pushes it for Intel and ARM (including Apple Silicon) as `<user>/shelf:0.19.1`,
 `<user>/shelf:0.19`, `<user>/shelf:odyssey` and `<user>/shelf:latest`. It then creates the
 GitHub release, titled for example **v0.19.1 · Odyssey**.
 
+To try a released version before updating, without touching your shelf,
+`docker-compose.dev.yml` runs it next to your real one, on <http://localhost:8081>
+with its own `data-dev` folder:
+
+```sh
+SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml up -d   # leave out SHELF_TAG for the newest
+docker compose -f docker-compose.dev.yml down                     # stop it again
+```
+
+It starts with an empty shelf. To try it with your own books, copy your shelf first:
+`mkdir -p data-dev && cp data/shelf.db data-dev/shelf.db`.
+
 To run a published version instead of building it, keep your shelf in a `data` folder
 next to where you run it:
 

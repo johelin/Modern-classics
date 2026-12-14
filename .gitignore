@@ -1,6 +1,7 @@
 .idea/
 data/*
 !data/.gitkeep
+data-dev/
 __pycache__/
 *.pyc
 .venv/
