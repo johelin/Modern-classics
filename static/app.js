@@ -455,9 +455,9 @@ function renderDetail(b) {
     <div class="detail-main">
       <div>
         <span class="pill" style="--c:var(${seriesVar(b.series)})"><span class="dot"></span>${esc(b.series)}${b.year != null ? ` · ${fmtYear(b.year)}` : ""}</span>
-        <span id="detail-pages">${pagesHTML(b)}</span>
         <h2 style="margin-top:.9rem">${esc(b.title)}</h2>
         <p class="by"><button type="button" class="author-link" data-author="${esc(b.author)}" title="Show all books by ${esc(b.author)}">${esc(b.author)}</button></p>
+        <p class="by-pages"><span id="detail-pages">${pagesHTML(b)}</span></p>
       </div>
 
       <div class="toggles">

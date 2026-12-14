@@ -158,3 +158,11 @@ def test_older_database_gets_the_column_and_keeps_its_data(tmp_path, monkeypatch
         again = next(b for b in c.get("/api/books").json() if b["id"] == book["id"])
     assert again["pages"] == 250 and again["owned"] is True
     assert again["pages_checked"] is False  # filled in only when pages is missing anyway
+
+
+def test_detail_shows_pages_right_under_author():
+    js = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    title = js.index("<h2", js.index("function renderDetail"))
+    author = js.index('<p class="by">')
+    pages = js.index('id="detail-pages"')
+    assert title < author < pages
