@@ -21,9 +21,12 @@ def ports(text: str) -> set[str]:
 
 
 def test_production_runs_the_odyssey_release_and_keeps_the_data_folder():
-    assert values(MAIN, "image") == {"${SHELF_IMAGE:-johansson99/shelf}:${SHELF_TAG:-odyssey}"}
+    assert values(MAIN, "image") == {
+        "${SHELF_IMAGE:-johansson99/shelf}:${SHELF_TAG:-odyssey}",
+        "postgres:17-alpine",
+    }
     assert not values(MAIN, "build")
-    assert mounts(MAIN) == {"./data", "shelf-data"}
+    assert mounts(MAIN) == {"./data", "./data-postgres", "shelf-data"}
     assert "shelf-data:/legacy:ro" in MAIN
     assert ports(MAIN) == {"8080"}
 
@@ -47,12 +50,15 @@ def test_dev_has_its_own_project_containers_ports_and_data():
     assert mounts(DEV).isdisjoint(mounts(MAIN))
 
 
-def test_dev_runs_on_postgres_and_production_does_not_yet():
+def test_both_run_on_their_own_postgres():
     assert "DATABASE_URL: postgresql://" in DEV and "@postgres-dev:5432/" in DEV
-    assert "DATABASE_URL" not in MAIN
+    assert "DATABASE_URL: postgresql://" in MAIN and "@postgres:5432/" in MAIN
+    assert values(MAIN, "container_name") == {"shelf", "shelf-postgres"}
+    # Postgres is never published on a port in production either.
+    assert ports(MAIN) == {"8080"}
 
 
 def test_dev_data_folders_are_kept_out_of_git_and_images():
-    for folder in ("data-dev", "data-release", "data-dev-postgres"):
+    for folder in ("data-dev", "data-release", "data-dev-postgres", "data-postgres"):
         assert f"{folder}/" in (ROOT / ".gitignore").read_text().splitlines()
         assert folder in (ROOT / ".dockerignore").read_text().splitlines()

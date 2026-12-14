@@ -4,5 +4,6 @@ data
 data-dev
 data-release
 data-dev-postgres
+data-postgres
 __pycache__
 *.pyc

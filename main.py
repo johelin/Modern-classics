@@ -51,6 +51,9 @@ POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 IntegrityError = (sqlite3.IntegrityError, psycopg.IntegrityError)
 DatabaseError = (sqlite3.Error, psycopg.Error)
 # The same order as SQLite's byte-wise sort, whatever Postgres's locale is.
+# Left in the data folder once the shelf has moved into Postgres. From then on
+# data/shelf.db is out of date, so it must not be copied into Postgres again.
+MOVED_MARKER = DB_PATH.parent / "moved-to-postgres.txt"
 BY_AUTHOR_TITLE = 'author COLLATE "C", title COLLATE "C"' if POSTGRES else "author, title"
 SERIES = ("Penguin Classics", "Penguin Modern Classics", "Vintage Classics")
 
@@ -284,9 +287,19 @@ def copy_sqlite_into_postgres(conn) -> int:
     """Copy the shelf from DB_PATH into an empty Postgres database, once.
 
     The SQLite file is opened read-only and never changed. Returns the number
-    of books copied; raises (so nothing is saved) if the counts don't match.
+    of books copied; raises (so nothing is saved) if the counts don't match, or
+    if the shelf already moved and Postgres has lost it (see MOVED_MARKER).
     """
-    if conn.execute("SELECT 1 FROM books LIMIT 1").fetchone() or not DB_PATH.exists():
+    if conn.execute("SELECT 1 FROM books LIMIT 1").fetchone():
+        return 0
+    if MOVED_MARKER.exists():
+        raise RuntimeError(
+            f"Postgres has no books, but the shelf already moved there ({MOVED_MARKER}). "
+            f"{DB_PATH.name} is older than your shelf, so it is not copied again. "
+            "Point DATABASE_URL at the right database, or restore a backup: see "
+            "'If something goes wrong' in the README."
+        )
+    if not DB_PATH.exists():
         return 0
     source = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
     source.row_factory = sqlite3.Row
@@ -324,15 +337,27 @@ def copy_sqlite_into_postgres(conn) -> int:
     return copied
 
 
+def _mark_moved(copied: int) -> None:
+    MOVED_MARKER.write_text(
+        f"{now()}: copied {copied} books from {DB_PATH.name} into Postgres.\n"
+        f"Since then {DB_PATH.name} is not updated: the shelf lives in Postgres, with\n"
+        "daily copies in backups/. Delete this file only when restoring a backup\n"
+        "into an empty Postgres database (see the README).\n"
+    )
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with db() as conn:
-        if POSTGRES:
+    if POSTGRES:
+        with db() as conn:
             conn.execute(POSTGRES_SCHEMA)
             conn.execute(SEED_SKIP_SCHEMA)
-            copy_sqlite_into_postgres(conn)
+            copied = copy_sqlite_into_postgres(conn)
             _seed(conn)
-            return
+        if copied:  # written only once the copy is saved
+            _mark_moved(copied)
+        return
+    with db() as conn:
         conn.execute(SQLITE_SCHEMA)
         # Databases created before these columns existed need them added.
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(books)")}
