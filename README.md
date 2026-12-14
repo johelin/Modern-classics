@@ -114,7 +114,42 @@ CI (`.github/workflows/ci.yml`) runs on pull requests to `main` and pushes to `m
 - **Test**: pytest, then builds the Docker image and checks it serves the app.
 - **Lint**: ruff (lint + formatting) and a JavaScript syntax check.
 - **Version bumped** (pull requests only): `version` in `pyproject.toml` must be a higher
-  semantic version than the one on `main`. Bump it in every PR.
+  semantic version than the one on `main`. Bump it in every PR: the patch number for
+  changes within a quarter (0.19.1, 0.19.2, ...), the minor number when a new quarter's
+  release name starts (0.20.0).
+
+### Releases
+
+Releases are named after a book, one title per quarter, the way Apple names macOS
+versions after places. The current name is `release-name` under `[tool.shelf]` in
+`pyproject.toml`; the first is **Odyssey**.
+
+Publishing to Docker Hub (`.github/workflows/release.yml`) needs two repository secrets,
+set once under **Settings → Secrets and variables → Actions**:
+
+- `DOCKERHUB_USERNAME`: your Docker Hub user name.
+- `DOCKERHUB_TOKEN`: a Docker Hub personal access token with **Read & Write** access
+  (Docker Hub → Account settings → Personal access tokens).
+
+To release what is on `main`, tag it with the version from `pyproject.toml`:
+
+```sh
+git checkout main && git pull
+git tag v0.19.1 && git push origin v0.19.1
+```
+
+(or create a release with a new `v0.19.1` tag on GitHub). The workflow checks that the tag
+matches `pyproject.toml` and is on `main`, builds the image, checks it serves the app, and
+pushes it for Intel and ARM (including Apple Silicon) as `<user>/shelf:0.19.1`,
+`<user>/shelf:0.19`, `<user>/shelf:odyssey` and `<user>/shelf:latest`. It then creates the
+GitHub release, titled for example **v0.19.1 · Odyssey**.
+
+To run a published version instead of building it, keep your shelf in a `data` folder
+next to where you run it:
+
+```sh
+docker run -d --name shelf -p 127.0.0.1:8080:8000 -v "$PWD/data:/data" <user>/shelf:0.19.1
+```
 
 ## Bug-fix and feature agents
 
