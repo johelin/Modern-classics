@@ -1,24 +1,39 @@
-# Runs a released version of Shelf from Docker Hub, next to your real shelf,
-# so you can try a release before you update. It never touches your real shelf:
-# it has its own project name, container, port (8081) and data folder (data-dev).
+# Dev: try changes before they are released, next to your real shelf. It never
+# touches your real shelf: it has its own project name, containers, ports and
+# data folders.
 #
-#   SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml up -d   # a version
-#   docker compose -f docker-compose.dev.yml up -d                    # the newest
-#   docker compose -f docker-compose.dev.yml down                     # stop it
+# The code in this folder (what is merged on main), on http://localhost:8081:
+#   docker compose -f docker-compose.dev.yml up -d --build
 #
-# Then open http://localhost:8081. It starts with an empty shelf. To try it with
-# your own books, copy (never move) your shelf into data-dev first:
+# A version published on Docker Hub, on http://localhost:8082:
+#   SHELF_TAG=0.19.1 docker compose -f docker-compose.dev.yml --profile release up -d shelf-release
 #
+# Stop everything dev:
+#   docker compose -f docker-compose.dev.yml --profile release down
+#
+# Both start with an empty shelf. To try one with your own books, copy (never
+# move) your shelf into its data folder first, for example:
 #   mkdir -p data-dev && cp data/shelf.db data-dev/shelf.db
 name: shelf-dev
 
 services:
   shelf-dev:
-    image: ${SHELF_IMAGE:-johansson99/shelf}:${SHELF_TAG:-latest}
-    # Always fetch the tag from Docker Hub, so "latest" really is the newest.
-    pull_policy: always
+    build: .
+    image: shelf-dev:local
+    pull_policy: build
     container_name: shelf-dev
     ports:
       - "127.0.0.1:8081:8000"
     volumes:
       - ./data-dev:/data
+
+  shelf-release:
+    profiles: [release]
+    image: ${SHELF_IMAGE:-johansson99/shelf}:${SHELF_TAG:-latest}
+    # Always fetch the tag from Docker Hub, so "latest" really is the newest.
+    pull_policy: always
+    container_name: shelf-release
+    ports:
+      - "127.0.0.1:8082:8000"
+    volumes:
+      - ./data-release:/data
