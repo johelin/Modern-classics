@@ -220,3 +220,23 @@ def test_cover_lookup_keeps_a_page_count_you_typed(client, open_library):
         assert r.json()["pages"] == 300
     finally:
         WORKS["docs"][0].pop("number_of_pages_median")
+
+
+def test_editing_other_fields_keeps_chosen_cover(client):
+    book = odyssey(client)
+    client.put(f"/api/books/{book['id']}/cover", json={"cover_id": 22})
+    r = client.patch(
+        f"/api/books/{book['id']}",
+        json={"title": book["title"], "author": book["author"], "year": 1900},
+    ).json()
+    assert r["cover_url"].endswith("/22-L.jpg")
+    assert r["cover_checked"] is True
+    assert r["cover_choice"] == 22
+
+
+def test_real_rename_still_clears_cover(client):
+    book = odyssey(client)
+    client.put(f"/api/books/{book['id']}/cover", json={"cover_id": 22})
+    r = client.patch(f"/api/books/{book['id']}", json={"title": "The Odyssey (rev.)"}).json()
+    assert r["cover_url"] is None
+    assert r["cover_checked"] is False

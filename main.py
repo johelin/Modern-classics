@@ -594,7 +594,8 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
             changes["wishlist"] = False  # owning it takes it off the wishlist
         if changes.get("owned") is False:
             changes["acquired_at"] = None
-        if "title" in changes or "author" in changes:
+        # Edit details always sends title and author; only a real change is a rename.
+        if any(k in changes and changes[k] != current[k] for k in ("title", "author")):
             changes["cover_checked"] = False
             changes["cover_url"] = None
             changes["cover_choice"] = None
