@@ -576,3 +576,13 @@ def test_export_includes_edited_starter_books(tmp_path, monkeypatch):
         by_title = {b["title"]: b for b in c.get("/api/books").json()}
     assert by_title[first["title"]]["year"] == 1999
     assert "Renamed starter" in by_title
+
+
+def test_import_rejects_long_notes_and_junk_acquired_at(client):
+    base = {"title": "Z", "author": "Y", "series": "Penguin Classics", "owned": True}
+    before = len(client.get("/api/books").json())
+    assert client.post("/api/import", json=[{**base, "notes": "x" * 10_001}]).status_code == 422
+    assert client.post("/api/import", json=[{**base, "acquired_at": "junk"}]).status_code == 422
+    assert len(client.get("/api/books").json()) == before
+    ok = {**base, "notes": "x" * 10_000, "acquired_at": "2026-01-02T03:04:05+00:00"}
+    assert client.post("/api/import", json=[ok]).status_code == 200
