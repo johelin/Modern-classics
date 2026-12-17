@@ -272,3 +272,32 @@ def test_automatic_lookup_never_replaces_a_cover_picked_meanwhile(client, monkey
     result = client.post(f"/api/books/{book['id']}/cover").json()
     assert result["cover_choice"] == 999
     assert result["cover_url"] == "https://covers.openlibrary.org/b/id/999-L.jpg"
+
+
+def test_covers_are_cached_and_a_rename_asks_again(client, open_library, requested):
+    book = odyssey(client)
+    url = f"/api/books/{book['id']}/covers"
+    first = client.get(url).json()
+    calls = len(requested)
+    assert client.get(url).json() == first
+    assert len(requested) == calls  # second open: no new Open Library calls
+    client.patch(f"/api/books/{book['id']}", json={"title": "The Odyssey (Fagles)"})
+    client.get(url)
+    assert len(requested) > calls  # a renamed book is looked up again
+
+
+def test_cover_cache_drops_expired_lists_and_stays_small(client, monkeypatch):
+    import main
+
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(main, "COVER_CACHE_MAX", 3)
+    main._cache_editions(("Old", "A"), [])
+    clock[0] += main.COVER_CACHE_SECONDS
+    main._cache_editions(("B", "A"), [])
+    assert ("Old", "A") not in main._edition_cache  # expired lists are dropped
+    for title in ("C", "D", "E"):
+        main._cache_editions((title, "A"), [])
+    assert len(main._edition_cache) == 3
+    assert ("B", "A") not in main._edition_cache  # the oldest goes first
+    assert ("E", "A") in main._edition_cache

@@ -7,6 +7,7 @@ are skipped on Postgres.
 """
 
 import os
+import sys
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
@@ -51,3 +52,12 @@ def database(monkeypatch):
     finally:
         with psycopg.connect(TEST_URL, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+@pytest.fixture(autouse=True)
+def empty_cover_cache():
+    """Start every test without cached Open Library edition lists."""
+    main = sys.modules.get("main")
+    if main is not None and hasattr(main, "_edition_cache"):
+        main._edition_cache.clear()
+    yield
