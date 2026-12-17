@@ -530,3 +530,19 @@ def test_runs_on_the_database_the_test_run_asks_for(client):
     import main
 
     assert main.POSTGRES == bool(os.environ.get("SHELF_TEST_DATABASE_URL", "").strip())
+
+
+def test_notes_textarea_maxlength_matches_the_api_limit():
+    import re
+    from pathlib import Path
+
+    from main import BookPatch
+
+    limit = next(
+        m.max_length
+        for m in BookPatch.model_fields["notes"].metadata
+        if getattr(m, "max_length", None)
+    )
+    js = (Path(__file__).resolve().parent.parent / "static" / "app.js").read_text()
+    tag = re.search(r'<textarea id="notes"[^>]*>', js).group(0)
+    assert f'maxlength="{limit}"' in tag
