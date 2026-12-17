@@ -771,7 +771,8 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
             changes["wishlist"] = False  # owning it takes it off the wishlist
         if changes.get("owned") is False:
             changes["acquired_at"] = None
-        if "title" in changes or "author" in changes:
+        # Edit details always sends title and author; only a real change is a rename.
+        if any(k in changes and changes[k] != current[k] for k in ("title", "author")):
             changes["cover_checked"] = False
             changes["cover_url"] = None
             changes["cover_choice"] = None
@@ -847,8 +848,11 @@ async def lookup_cover(book_id: int) -> dict:
         return book
 
     with db() as conn:
+        # A cover the user picked while the lookup ran (cover_choice set) always wins.
         conn.execute(
-            "UPDATE books SET cover_url = ?, cover_checked = 1, "
+            "UPDATE books SET "
+            "cover_url = CASE WHEN cover_choice IS NULL THEN ? ELSE cover_url END, "
+            "cover_checked = 1, "
             "pages = COALESCE(pages, ?), "  # never overwrite a typed value
             "pages_checked = CASE WHEN ? IS NULL THEN pages_checked ELSE 1 END "
             "WHERE id = ?",
@@ -1031,6 +1035,20 @@ def export_books() -> dict:
             "OR notes != '' OR language IS NOT NULL OR pages IS NOT NULL "
             "OR cover_choice IS NOT NULL OR custom = 1"
         ).fetchall()
+        # Starter books the user only edited (year, title, author, series) differ
+        # from their starter entry; include those too, so the edits survive a restore.
+        seed = {(t, a, sr): y for t, a, sr, y in SEED_BOOKS}
+        have = {(r["title"], r["author"], r["series"]) for r in rows}
+        edited = [
+            r
+            for r in conn.execute(
+                "SELECT title, author, series, year, owned, wishlist, read_state, rating, "
+                "notes, language, pages, cover_choice, acquired_at FROM books"
+            ).fetchall()
+            if (r["title"], r["author"], r["series"]) not in have
+            and seed.get((r["title"], r["author"], r["series"]), object()) != r["year"]
+        ]
+        rows = [*rows, *edited]
     return {
         "exported_at": now(),
         "books": [
@@ -1051,11 +1069,13 @@ def import_books(items: list[ImportItem]) -> dict:
                 (it.title, it.author, it.series, it.year, now()),
             )
             conn.execute(
-                "UPDATE books SET owned = ?, wishlist = ?, read_state = ?, rating = ?, "
-                "notes = ?, language = ?, pages = COALESCE(?, pages), acquired_at = ?, "
+                "UPDATE books SET year = COALESCE(?, year), owned = ?, wishlist = ?, "
+                "read_state = ?, rating = ?, notes = ?, language = ?, pages = COALESCE(?, pages), "
+                "acquired_at = ?, "
                 "updated_at = ? "
                 "WHERE title = ? AND author = ? AND series = ?",
                 (
+                    it.year,
                     it.owned,
                     it.wishlist,
                     it.read_state,
