@@ -496,7 +496,7 @@ function renderDetail(b) {
 
       <div>
         <div class="field-label">Notes <span class="saved-hint" id="saved-hint">Saved</span></div>
-        <textarea id="notes" placeholder="Edition, where you found it, what you thought…">${esc(notes)}</textarea>
+        <textarea id="notes" maxlength="10000" placeholder="Edition, where you found it, what you thought…">${esc(notes)}</textarea>
       </div>
 
       <details class="edit">
