@@ -212,6 +212,58 @@ next to where you run it:
 docker run -d --name shelf -p 127.0.0.1:8080:8000 -v "$PWD/data:/data" <user>/shelf:0.19.1
 ```
 
+## Run a dev server for a friend
+
+A single Ubuntu machine runs Shelf and Postgres on k3s with an empty shelf of its own
+(never your data). The app listens on `127.0.0.1:30080` of the server only; your friend
+reaches it through an SSH tunnel. The manifests are in `k3s/`; nothing here deletes data:
+both volumes are kept when you redeploy, and the Shelf volume holds the daily backups
+in `/data/backups`. Do not run `kubectl delete namespace shelf-dev` or delete the claims.
+
+1. **Install k3s** on the server: `curl -sfL https://get.k3s.io | sh -`
+2. **Deploy:**
+   ```
+   sudo k3s kubectl apply -f k3s/namespace.yaml
+   cp k3s/secret.example.yaml secret.yaml   # edit the password in both places
+   sudo k3s kubectl apply -f secret.yaml
+   sudo k3s kubectl apply -f k3s/postgres.yaml -f k3s/shelf.yaml
+   sudo k3s kubectl -n shelf-dev get pods   # wait for Running
+   curl -s http://127.0.0.1:30080/api/books | head -c 100
+   ```
+   To update, change the image tag in `k3s/shelf.yaml` and apply it again.
+3. **Create the tunnel-only user** (key login, no shell, no sudo or docker group):
+   ```
+   sudo adduser --disabled-password --shell /usr/sbin/nologin shelf-friend
+   sudo install -d -m 700 -o shelf-friend -g shelf-friend /home/shelf-friend/.ssh
+   echo "<her public key>" | sudo tee /home/shelf-friend/.ssh/authorized_keys
+   sudo chown shelf-friend:shelf-friend /home/shelf-friend/.ssh/authorized_keys
+   sudo chmod 600 /home/shelf-friend/.ssh/authorized_keys
+   ```
+4. **sshd:** add to `/etc/ssh/sshd_config.d/shelf-friend.conf`, then
+   `sudo sshd -t && sudo systemctl reload ssh`:
+   ```
+   Match User shelf-friend
+       PasswordAuthentication no
+       AuthenticationMethods publickey
+       PermitTTY no
+       X11Forwarding no
+       AllowAgentForwarding no
+       AllowTcpForwarding local
+       PermitOpen 127.0.0.1:30080
+       ForceCommand /usr/sbin/nologin
+   ```
+5. **Firewall:** allow SSH only from IPs you list, and nothing else in:
+   ```
+   sudo ufw default deny incoming
+   sudo ufw allow from <her IP> to any port 22 proto tcp
+   sudo ufw allow from <your IP> to any port 22 proto tcp
+   sudo ufw enable
+   ```
+6. **Give your friend this command**, then she opens <http://localhost:8080>:
+   ```
+   ssh -N -L 8080:127.0.0.1:30080 shelf-friend@<server>
+   ```
+
 ## Bug-fix and feature agents
 
 Two Claude Code cloud scheduled tasks find bugs, fix them and build requested features,

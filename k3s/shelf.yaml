@@ -1,0 +1,68 @@
+# Persistent volume for /data (daily backups land in /data/backups).
+# k3s' default local-path storage class keeps the volume's files on the server
+# even if this claim's pod is deleted; the claim itself is never deleted by
+# "kubectl apply" or a redeploy.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shelf-data
+  namespace: shelf-dev
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shelf
+  namespace: shelf-dev
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: shelf
+  template:
+    metadata:
+      labels:
+        app: shelf
+    spec:
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: shelf
+          # Change the tag to deploy another release, then apply again.
+          image: johansson99/shelf:odyssey
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: shelf-postgres
+                  key: DATABASE_URL
+          ports:
+            - containerPort: 8000
+              # Reachable on the server itself only (127.0.0.1:30080), never on
+              # a public address. Friends use an SSH tunnel to this port.
+              hostPort: 30080
+              hostIP: 127.0.0.1
+          readinessProbe:
+            httpGet:
+              path: /api/books
+              port: 8000
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/books
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: shelf-data
