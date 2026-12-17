@@ -578,6 +578,13 @@ def test_export_includes_edited_starter_books(tmp_path, monkeypatch):
     assert "Renamed starter" in by_title
 
 
+def test_duplicate_check_ignores_case_of_accented_letters(client):
+    new = {"title": "Émile", "author": "Rousseau", "series": "Penguin Classics"}
+    assert client.post("/api/books", json=new).status_code == 201
+    assert client.post("/api/books", json={**new, "title": "émile"}).status_code == 409
+    assert client.post("/api/books", json={**new, "title": "Émile II"}).status_code == 201
+
+
 def test_owning_keeps_an_explicit_wishlist_flag(client):
     book = client.get("/api/books").json()[0]
     client.patch(f"/api/books/{book['id']}", json={"wishlist": True})
