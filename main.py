@@ -473,15 +473,25 @@ class ImportItem(BaseModel):
     wishlist: bool = False
     read_state: ReadState = "unread"
     rating: float = Field(default=0, ge=0, le=5, multiple_of=0.25)
-    notes: str = ""
+    notes: str = Field(default="", max_length=10_000)  # same limit as editing a book
     language: Language | None = None
     pages: int | None = Field(default=None, gt=0, le=100_000)
     cover_choice: int | None = Field(default=None, gt=0)
-    acquired_at: str | None = None
+    acquired_at: str | None = Field(default=None, max_length=64)
 
     # Same rule as BookIn: blank titles/authors are rejected, not imported.
     _strip_text = field_validator("title", "author", mode="before")(_strip)
     _check_year = field_validator("year")(_check_year)
+
+    @field_validator("acquired_at")
+    @classmethod
+    def _check_acquired_at(cls, value):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value)
+            except ValueError as err:
+                raise ValueError("acquired_at must be an ISO date") from err
+        return value
 
 
 # ------------------------------------------------------------------ guests
