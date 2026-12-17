@@ -530,3 +530,33 @@ def test_runs_on_the_database_the_test_run_asks_for(client):
     import main
 
     assert main.POSTGRES == bool(os.environ.get("SHELF_TEST_DATABASE_URL", "").strip())
+
+
+def test_export_includes_edited_starter_books(tmp_path, monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    def make(name):
+        monkeypatch.setenv("SHELF_DB", str(tmp_path / name / "shelf.db"))
+        monkeypatch.setenv("SHELF_LEGACY_DB", str(tmp_path / "none.db"))
+        import main
+
+        importlib.reload(main)
+        return TestClient(main.app)
+
+    with make("a") as c:
+        assert c.get("/api/export").json()["books"] == []
+        books = c.get("/api/books").json()
+        first, second = books[0], books[1]
+        c.patch(f"/api/books/{first['id']}", json={"year": 1999})
+        c.patch(f"/api/books/{second['id']}", json={"title": "Renamed starter"})
+        exported = c.get("/api/export").json()["books"]
+    assert {b["title"] for b in exported} == {first["title"], "Renamed starter"}
+    assert next(b for b in exported if b["title"] == first["title"])["year"] == 1999
+
+    with make("b") as c:
+        assert c.post("/api/import", json=exported).status_code == 200
+        by_title = {b["title"]: b for b in c.get("/api/books").json()}
+    assert by_title[first["title"]]["year"] == 1999
+    assert "Renamed starter" in by_title
