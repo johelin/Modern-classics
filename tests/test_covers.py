@@ -220,3 +220,35 @@ def test_cover_lookup_keeps_a_page_count_you_typed(client, open_library):
         assert r.json()["pages"] == 300
     finally:
         WORKS["docs"][0].pop("number_of_pages_median")
+
+
+def test_automatic_lookup_never_replaces_a_cover_picked_meanwhile(client, monkeypatch):
+    """A cover the user picks while the slow lookup runs must win."""
+    book = odyssey(client)
+
+    class PicksDuringLookup:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            # The user picks cover 999 while Open Library is still answering.
+            import main
+
+            with main.db() as conn:
+                conn.execute(
+                    "UPDATE books SET cover_url = ?, cover_checked = 1, cover_choice = 999 "
+                    "WHERE id = ?",
+                    (main.cover_url(999), book["id"]),
+                )
+            return FakeResponse({"docs": [{"cover_i": 111}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", PicksDuringLookup)
+    result = client.post(f"/api/books/{book['id']}/cover").json()
+    assert result["cover_choice"] == 999
+    assert result["cover_url"] == "https://covers.openlibrary.org/b/id/999-L.jpg"

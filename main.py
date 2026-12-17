@@ -670,8 +670,11 @@ async def lookup_cover(book_id: int) -> dict:
         return book
 
     with db() as conn:
+        # A cover the user picked while the lookup ran (cover_choice set) always wins.
         conn.execute(
-            "UPDATE books SET cover_url = ?, cover_checked = 1, "
+            "UPDATE books SET "
+            "cover_url = CASE WHEN cover_choice IS NULL THEN ? ELSE cover_url END, "
+            "cover_checked = 1, "
             "pages = COALESCE(pages, ?), "  # never overwrite a typed value
             "pages_checked = CASE WHEN ? IS NULL THEN pages_checked ELSE 1 END "
             "WHERE id = ?",
