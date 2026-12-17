@@ -923,6 +923,10 @@ async def lookup_pages(book_id: int) -> dict:
 
 WORK_FIELDS = "key,title,author_name,edition_count"
 MAX_COVER_WORKS = 3
+COVER_CACHE_SECONDS = 600
+# Open Library's edition lists by (title, author): (fetched at, entries). Kept in
+# memory only; a rename changes the key, so it is never served stale.
+_edition_cache: dict[tuple[str, str], tuple[float, list]] = {}
 
 
 def cover_url(cover_id: int, size: str = "L") -> str:
@@ -964,34 +968,46 @@ async def list_covers(book_id: int) -> dict:
 
     title = book["title"].replace('"', "")
     author = book["author"].replace('"', "")
-    try:
-        async with httpx.AsyncClient(timeout=20, headers=OL_HEADERS) as client:
-            # A plain search ranks the main work first, even when Open Library
-            # files it under the original title (Ὀδύσσεια, L'étranger). Other
-            # results with the same title and author add more English editions.
-            r = await client.get(
-                f"{OPEN_LIBRARY}/search.json",
-                params={"q": f"{title} {author}", "limit": 10, "fields": WORK_FIELDS},
-            )
-            r.raise_for_status()
-            docs = r.json().get("docs", [])
-            same = [
-                d
-                for d in docs[1:]
-                if goodreads.title_score(own_keys, goodreads.title_keys(d.get("title") or ""))
-                and any(
-                    goodreads.same_author(book["author"], a) for a in d.get("author_name") or []
-                )
-            ]
-            entries = []
-            for work in (docs[:1] + same)[:MAX_COVER_WORKS]:
+    cache_key = (book["title"], book["author"])
+    cached = _edition_cache.get(cache_key)
+    if cached and time.monotonic() - cached[0] < COVER_CACHE_SECONDS:
+        entries = cached[1]
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=20, headers=OL_HEADERS) as client:
+                # A plain search ranks the main work first, even when Open Library
+                # files it under the original title (Ὀδύσσεια, L'étranger). Other
+                # results with the same title and author add more English editions.
                 r = await client.get(
-                    f"{OPEN_LIBRARY}{work['key']}/editions.json", params={"limit": 1000}
+                    f"{OPEN_LIBRARY}/search.json",
+                    params={"q": f"{title} {author}", "limit": 10, "fields": WORK_FIELDS},
                 )
                 r.raise_for_status()
-                entries += r.json().get("entries", [])
-    except (httpx.HTTPError, ValueError, KeyError) as err:
-        raise HTTPException(502, "Couldn't reach Open Library. Try again in a moment.") from err
+                docs = r.json().get("docs", [])
+                same = [
+                    d
+                    for d in docs[1:]
+                    if goodreads.title_score(own_keys, goodreads.title_keys(d.get("title") or ""))
+                    and any(
+                        goodreads.same_author(book["author"], a) for a in d.get("author_name") or []
+                    )
+                ]
+
+                async def editions(work: dict) -> list:
+                    r = await client.get(
+                        f"{OPEN_LIBRARY}{work['key']}/editions.json", params={"limit": 1000}
+                    )
+                    r.raise_for_status()
+                    return r.json().get("entries", [])
+
+                # The works' edition lists are independent: fetch them together.
+                lists = await asyncio.gather(
+                    *(editions(w) for w in (docs[:1] + same)[:MAX_COVER_WORKS])
+                )
+                entries = [e for part in lists for e in part]
+        except (httpx.HTTPError, ValueError, KeyError) as err:
+            raise HTTPException(502, "Couldn't reach Open Library. Try again in a moment.") from err
+        _edition_cache[cache_key] = (time.monotonic(), entries)
 
     covers, seen = [], set()
     for edition in entries:

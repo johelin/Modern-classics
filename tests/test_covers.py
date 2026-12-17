@@ -272,3 +272,15 @@ def test_automatic_lookup_never_replaces_a_cover_picked_meanwhile(client, monkey
     result = client.post(f"/api/books/{book['id']}/cover").json()
     assert result["cover_choice"] == 999
     assert result["cover_url"] == "https://covers.openlibrary.org/b/id/999-L.jpg"
+
+
+def test_covers_are_cached_and_a_rename_asks_again(client, open_library, requested):
+    book = odyssey(client)
+    url = f"/api/books/{book['id']}/covers"
+    first = client.get(url).json()
+    calls = len(requested)
+    assert client.get(url).json() == first
+    assert len(requested) == calls  # second open: no new Open Library calls
+    client.patch(f"/api/books/{book['id']}", json={"title": "The Odyssey (Fagles)"})
+    client.get(url)
+    assert len(requested) > calls  # a renamed book is looked up again
