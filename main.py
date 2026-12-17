@@ -13,10 +13,16 @@ empty database once; the SQLite file is only read, never changed.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import csv
+import hashlib
+import hmac
+import json
 import os
 import re
+import secrets
 import sqlite3
+import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,8 +30,8 @@ from typing import Literal
 
 import httpx
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, Response
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator
@@ -95,13 +101,18 @@ def pg_connect() -> psycopg.Connection:
     return psycopg.connect(DATABASE_URL, row_factory=dict_row, cursor_factory=psycopg.ClientCursor)
 
 
+# Set per request: the SQLite file of the guest making it (None for the owner).
+GUEST_DB: contextvars.ContextVar[Path | None] = contextvars.ContextVar("guest_db", default=None)
+
+
 @contextmanager
 def db():
-    if POSTGRES:
+    guest = GUEST_DB.get()
+    if POSTGRES and guest is None:
         with pg_connect() as conn:  # commits on success, rolls back on an error
             yield PostgresConnection(conn)
         return
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(guest or DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -267,6 +278,7 @@ async def backup_loop() -> None:
     while True:
         try:
             await asyncio.to_thread(backup_db)
+            await asyncio.to_thread(cleanup_guests)
         except (OSError, *DatabaseError) as err:
             print(f"shelf: daily backup failed: {err}", flush=True)
         await asyncio.sleep(BACKUP_CHECK_SECONDS)
@@ -461,15 +473,122 @@ class ImportItem(BaseModel):
     wishlist: bool = False
     read_state: ReadState = "unread"
     rating: float = Field(default=0, ge=0, le=5, multiple_of=0.25)
-    notes: str = ""
+    notes: str = Field(default="", max_length=10_000)  # same limit as editing a book
     language: Language | None = None
     pages: int | None = Field(default=None, gt=0, le=100_000)
     cover_choice: int | None = Field(default=None, gt=0)
-    acquired_at: str | None = None
+    acquired_at: str | None = Field(default=None, max_length=64)
 
     # Same rule as BookIn: blank titles/authors are rejected, not imported.
     _strip_text = field_validator("title", "author", mode="before")(_strip)
     _check_year = field_validator("year")(_check_year)
+
+    @field_validator("acquired_at")
+    @classmethod
+    def _check_acquired_at(cls, value):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value)
+            except ValueError as err:
+                raise ValueError("acquired_at must be an ISO date") from err
+        return value
+
+
+# ------------------------------------------------------------------ guests
+#
+# A friend with an access code gets a private, empty shelf in its own SQLite
+# file under data/guests/ for 24 hours. A signed cookie picks the file; the
+# owner's shelf (data/shelf.db or Postgres) and data/backups are never read,
+# written or deleted by any of this. Set SHELF_OWNER_TOKEN to also require
+# the owner to sign in, so that visitors without a session see no shelf at all.
+
+GUEST_DIR = DB_PATH.parent / "guests"
+GUEST_HOURS = 24
+GUEST_CODE_DAYS = 7
+COOKIE = "shelf_session"
+OWNER_TOKEN = os.environ.get("SHELF_OWNER_TOKEN", "").strip()
+GUEST_ID = re.compile(r"^[0-9]{10}-[0-9a-f]{32}$")
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _secret() -> bytes:
+    GUEST_DIR.mkdir(parents=True, exist_ok=True)
+    path = GUEST_DIR / "secret"
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32))
+    except FileExistsError:
+        pass
+    return path.read_text().strip().encode()
+
+
+def _sign(value: str) -> str:
+    return hmac.new(_secret(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def _cookie_value(kind_id: str) -> str:
+    return f"{kind_id}.{_sign(kind_id)}"
+
+
+def _read_cookie(raw: str | None) -> str | None:
+    """The signed value inside a cookie, or None if it was not signed by us."""
+    if not raw or "." not in raw:
+        return None
+    value, _, sig = raw.rpartition(".")
+    return value if hmac.compare_digest(sig, _sign(value)) else None
+
+
+def _codes_path() -> Path:
+    return GUEST_DIR / "codes.json"
+
+
+def _load_codes() -> dict[str, int]:
+    try:
+        return json.loads(_codes_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def create_guest_code(days: int = GUEST_CODE_DAYS) -> str:
+    """Make an access code that can start guest shelves for `days` days."""
+    GUEST_DIR.mkdir(parents=True, exist_ok=True)
+    now_s = int(time.time())
+    codes = {c: e for c, e in _load_codes().items() if e > now_s}
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(10))
+    codes[code] = now_s + days * 86400
+    tmp = _codes_path().with_suffix(".tmp")
+    tmp.write_text(json.dumps(codes))
+    tmp.replace(_codes_path())
+    return code
+
+
+def cleanup_guests() -> int:
+    """Delete expired guest shelves. Only files named like a guest id are touched."""
+    if not GUEST_DIR.exists():
+        return 0
+    removed = 0
+    for path in GUEST_DIR.glob("*.db"):
+        if GUEST_ID.match(path.stem) and int(path.stem[:10]) < time.time():
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                Path(f"{path}{suffix}").unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
+def _start_guest() -> str:
+    guest_id = f"{int(time.time()) + GUEST_HOURS * 3600:010d}-{secrets.token_hex(16)}"
+    conn = sqlite3.connect(GUEST_DIR / f"{guest_id}.db")  # empty: no starter books
+    try:
+        conn.executescript(SQLITE_SCHEMA + ";" + SEED_SKIP_SCHEMA)
+        conn.commit()
+    finally:
+        conn.close()
+    return guest_id
+
+
+class AccessCode(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
 
 
 # ---------------------------------------------------------------- app
@@ -488,6 +607,74 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Shelf", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def sessions(request: Request, call_next):
+    """Point guests at their own shelf; keep everyone else out of the owner's."""
+    path = request.url.path
+    raw = request.cookies.get(COOKIE)
+    value = _read_cookie(raw)
+    reset = None
+    if value and value.startswith("g-"):
+        guest_id = value[2:]
+        file = GUEST_DIR / f"{guest_id}.db"
+        if GUEST_ID.match(guest_id) and int(guest_id[:10]) > time.time() and file.exists():
+            reset = GUEST_DB.set(file)
+        elif path.startswith("/api/") and path != "/api/session":
+            return JSONResponse({"detail": "Your guest session has ended"}, status_code=401)
+        else:
+            value = None  # expired: treated like no session
+            raw = None
+    owner = value == "owner"
+    if (
+        OWNER_TOKEN
+        and not owner
+        and GUEST_DB.get() is None
+        and path.startswith("/api/")
+        and path != "/api/session"
+    ):
+        return JSONResponse({"detail": "Enter your access code"}, status_code=401)
+    try:
+        return await call_next(request)
+    finally:
+        if reset is not None:
+            GUEST_DB.reset(reset)
+
+
+@app.get("/api/session")
+def session_info() -> dict:
+    return {"guest": GUEST_DB.get() is not None, "locked": bool(OWNER_TOKEN)}
+
+
+@app.post("/api/session")
+def start_session(body: AccessCode, response: Response) -> dict:
+    code = body.code.strip()
+    if OWNER_TOKEN and hmac.compare_digest(code.encode(), OWNER_TOKEN.encode()):
+        response.set_cookie(
+            COOKIE, _cookie_value("owner"), max_age=365 * 86400, httponly=True, samesite="lax"
+        )
+        return {"guest": False}
+    expires = _load_codes().get(code.upper())
+    if not expires or expires <= time.time():
+        raise HTTPException(403, "That access code is not valid")
+    if POSTGRES:
+        raise HTTPException(503, "Guest access is not available with Postgres")
+    cleanup_guests()
+    guest_id = _start_guest()
+    response.set_cookie(
+        COOKIE,
+        _cookie_value(f"g-{guest_id}"),
+        max_age=GUEST_HOURS * 3600,
+        httponly=True,
+        samesite="lax",
+    )
+    return {"guest": True, "hours": GUEST_HOURS}
+
+
+@app.delete("/api/session", status_code=204, response_class=Response)
+def end_session(response: Response):
+    response.delete_cookie(COOKIE)
 
 
 @app.get("/api/books")
@@ -591,10 +778,12 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         if changes.get("owned") and not current["owned"]:
             if "acquired_at" not in changes:  # Undo supplies the original date
                 changes["acquired_at"] = now()
-            changes["wishlist"] = False  # owning it takes it off the wishlist
+            if "wishlist" not in changes:  # Undo may restore owned and wishlisted
+                changes["wishlist"] = False  # owning it takes it off the wishlist
         if changes.get("owned") is False:
             changes["acquired_at"] = None
-        if "title" in changes or "author" in changes:
+        # Edit details always sends title and author; only a real change is a rename.
+        if any(k in changes and changes[k] != current[k] for k in ("title", "author")):
             changes["cover_checked"] = False
             changes["cover_url"] = None
             changes["cover_choice"] = None

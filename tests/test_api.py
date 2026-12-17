@@ -583,3 +583,23 @@ def test_duplicate_check_ignores_case_of_accented_letters(client):
     assert client.post("/api/books", json=new).status_code == 201
     assert client.post("/api/books", json={**new, "title": "émile"}).status_code == 409
     assert client.post("/api/books", json={**new, "title": "Émile II"}).status_code == 201
+
+
+def test_owning_keeps_an_explicit_wishlist_flag(client):
+    book = client.get("/api/books").json()[0]
+    client.patch(f"/api/books/{book['id']}", json={"wishlist": True})
+    both = client.patch(f"/api/books/{book['id']}", json={"owned": True, "wishlist": True})
+    assert both.json()["owned"] is True and both.json()["wishlist"] is True
+    client.patch(f"/api/books/{book['id']}", json={"owned": False, "wishlist": True})
+    plain = client.patch(f"/api/books/{book['id']}", json={"owned": True})
+    assert plain.json()["wishlist"] is False
+
+
+def test_import_rejects_long_notes_and_junk_acquired_at(client):
+    base = {"title": "Z", "author": "Y", "series": "Penguin Classics", "owned": True}
+    before = len(client.get("/api/books").json())
+    assert client.post("/api/import", json=[{**base, "notes": "x" * 10_001}]).status_code == 422
+    assert client.post("/api/import", json=[{**base, "acquired_at": "junk"}]).status_code == 422
+    assert len(client.get("/api/books").json()) == before
+    ok = {**base, "notes": "x" * 10_000, "acquired_at": "2026-01-02T03:04:05+00:00"}
+    assert client.post("/api/import", json=[ok]).status_code == 200
