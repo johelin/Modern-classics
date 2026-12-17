@@ -586,3 +586,13 @@ def test_owning_keeps_an_explicit_wishlist_flag(client):
     client.patch(f"/api/books/{book['id']}", json={"owned": False, "wishlist": True})
     plain = client.patch(f"/api/books/{book['id']}", json={"owned": True})
     assert plain.json()["wishlist"] is False
+
+
+def test_import_rejects_long_notes_and_junk_acquired_at(client):
+    base = {"title": "Z", "author": "Y", "series": "Penguin Classics", "owned": True}
+    before = len(client.get("/api/books").json())
+    assert client.post("/api/import", json=[{**base, "notes": "x" * 10_001}]).status_code == 422
+    assert client.post("/api/import", json=[{**base, "acquired_at": "junk"}]).status_code == 422
+    assert len(client.get("/api/books").json()) == before
+    ok = {**base, "notes": "x" * 10_000, "acquired_at": "2026-01-02T03:04:05+00:00"}
+    assert client.post("/api/import", json=[ok]).status_code == 200

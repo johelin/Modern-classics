@@ -67,7 +67,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     const msg = typeof err.detail === "string" ? err.detail : `Request failed (${res.status})`;
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return res.status === 204 ? null : res.json();
 }
@@ -1068,4 +1068,28 @@ function toast(msg, undo) {
 $("#books").innerHTML = Array.from({ length: 12 }, () => '<div class="skeleton"></div>').join("");
 api("/api/books")
   .then(books => { state.books = books; render(); })
-  .catch(err => { $("#lede").textContent = `Couldn't load your shelf: ${err.message}`; $("#books").innerHTML = ""; });
+  .catch(err => {
+    $("#books").innerHTML = "";
+    if (err.status === 401) return showAccessForm(err.message);
+    $("#lede").textContent = `Couldn't load your shelf: ${err.message}`;
+  });
+
+// Guests (and, when the owner has set a token, the owner) start with a code.
+function showAccessForm(message) {
+  $("#lede").textContent = message;
+  $("#books").innerHTML = `<form id="access-form" class="access-form">
+    <label for="access-code">Access code</label>
+    <input id="access-code" autocomplete="off" autocapitalize="characters" required>
+    <button type="submit" class="btn">Open Shelf</button>
+    <p id="access-error" role="alert"></p>
+  </form>`;
+  $("#access-form").addEventListener("submit", async e => {
+    e.preventDefault();
+    try {
+      await api("/api/session", { method: "POST", body: { code: $("#access-code").value } });
+      location.reload();
+    } catch (err) {
+      $("#access-error").textContent = err.message;
+    }
+  });
+}

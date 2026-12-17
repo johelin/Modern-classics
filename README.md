@@ -251,3 +251,14 @@ The agents read only the owner's Slack channels, never GitHub issues or pull req
 To act on a suggestion from an issue, the owner posts it in `#feature-beature`.
 
 Manage the scheduled tasks at <https://claude.ai/code/routines>.
+
+## Guest access
+
+Give a friend a 24-hour private trial: create a code on the host with
+`docker compose exec shelf python scripts/guest_code.py` (valid 7 days; pass a number of days to change it).
+The friend opens Shelf, enters the code and gets their own empty shelf in `data/guests/`, deleted after 24 hours.
+Your shelf and `data/backups` are never touched. Guests are not available with Postgres.
+
+By default anyone who can reach Shelf without a session sees your shelf, as before. To hide it from
+everyone else, set `SHELF_OWNER_TOKEN` to a secret: visitors then see an access-code screen, and you sign in
+once by entering that token (it is remembered for a year).
