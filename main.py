@@ -555,12 +555,12 @@ async def lookup_books(q: str = Query(min_length=MIN_LOOKUP_CHARS, max_length=50
 def add_book(book: BookIn) -> dict:
     with db() as conn:
         # The UNIQUE key is case-sensitive; "the odyssey" must not slip past it.
-        same = conn.execute(
-            "SELECT 1 FROM books WHERE lower(title) = lower(?) AND lower(author) = lower(?) "
-            "AND series = ?",
-            (book.title, book.author, book.series),
-        ).fetchone()
-        if same:
+        # SQLite's lower() only folds A-Z, so compare with casefold() in Python.
+        rows = conn.execute(
+            "SELECT title, author FROM books WHERE series = ?", (book.series,)
+        ).fetchall()
+        title, author = book.title.casefold(), book.author.casefold()
+        if any(r["title"].casefold() == title and r["author"].casefold() == author for r in rows):
             raise HTTPException(409, "That book is already on the list")
         try:
             new_id = conn.execute(

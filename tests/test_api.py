@@ -576,3 +576,10 @@ def test_export_includes_edited_starter_books(tmp_path, monkeypatch):
         by_title = {b["title"]: b for b in c.get("/api/books").json()}
     assert by_title[first["title"]]["year"] == 1999
     assert "Renamed starter" in by_title
+
+
+def test_duplicate_check_ignores_case_of_accented_letters(client):
+    new = {"title": "Émile", "author": "Rousseau", "series": "Penguin Classics"}
+    assert client.post("/api/books", json=new).status_code == 201
+    assert client.post("/api/books", json={**new, "title": "émile"}).status_code == 409
+    assert client.post("/api/books", json={**new, "title": "Émile II"}).status_code == 201
