@@ -1,6 +1,6 @@
 [project]
 name = "shelf"
-version = "0.19.16"
+version = "0.19.17"
 description = "Personal tracker for Penguin Classics, Penguin Modern Classics and Vintage Classics."
 requires-python = ">=3.13"
 dependencies = [
