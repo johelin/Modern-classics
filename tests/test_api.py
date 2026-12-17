@@ -578,6 +578,16 @@ def test_export_includes_edited_starter_books(tmp_path, monkeypatch):
     assert "Renamed starter" in by_title
 
 
+def test_owning_keeps_an_explicit_wishlist_flag(client):
+    book = client.get("/api/books").json()[0]
+    client.patch(f"/api/books/{book['id']}", json={"wishlist": True})
+    both = client.patch(f"/api/books/{book['id']}", json={"owned": True, "wishlist": True})
+    assert both.json()["owned"] is True and both.json()["wishlist"] is True
+    client.patch(f"/api/books/{book['id']}", json={"owned": False, "wishlist": True})
+    plain = client.patch(f"/api/books/{book['id']}", json={"owned": True})
+    assert plain.json()["wishlist"] is False
+
+
 def test_import_rejects_long_notes_and_junk_acquired_at(client):
     base = {"title": "Z", "author": "Y", "series": "Penguin Classics", "owned": True}
     before = len(client.get("/api/books").json())

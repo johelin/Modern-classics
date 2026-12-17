@@ -778,7 +778,8 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         if changes.get("owned") and not current["owned"]:
             if "acquired_at" not in changes:  # Undo supplies the original date
                 changes["acquired_at"] = now()
-            changes["wishlist"] = False  # owning it takes it off the wishlist
+            if "wishlist" not in changes:  # Undo may restore owned and wishlisted
+                changes["wishlist"] = False  # owning it takes it off the wishlist
         if changes.get("owned") is False:
             changes["acquired_at"] = None
         # Edit details always sends title and author; only a real change is a rename.
