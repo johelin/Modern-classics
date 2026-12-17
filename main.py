@@ -924,9 +924,21 @@ async def lookup_pages(book_id: int) -> dict:
 WORK_FIELDS = "key,title,author_name,edition_count"
 MAX_COVER_WORKS = 3
 COVER_CACHE_SECONDS = 600
+COVER_CACHE_MAX = 200
 # Open Library's edition lists by (title, author): (fetched at, entries). Kept in
 # memory only; a rename changes the key, so it is never served stale.
 _edition_cache: dict[tuple[str, str], tuple[float, list]] = {}
+
+
+def _cache_editions(key: tuple[str, str], entries: list) -> None:
+    """Remember one book's edition list; drop expired lists and keep at most COVER_CACHE_MAX."""
+    now = time.monotonic()
+    for old in [k for k, (at, _) in _edition_cache.items() if now - at >= COVER_CACHE_SECONDS]:
+        del _edition_cache[old]
+    _edition_cache.pop(key, None)
+    while len(_edition_cache) >= COVER_CACHE_MAX:
+        del _edition_cache[next(iter(_edition_cache))]  # oldest first: dicts keep insertion order
+    _edition_cache[key] = (now, entries)
 
 
 def cover_url(cover_id: int, size: str = "L") -> str:
@@ -1007,7 +1019,7 @@ async def list_covers(book_id: int) -> dict:
                 entries = [e for part in lists for e in part]
         except (httpx.HTTPError, ValueError, KeyError) as err:
             raise HTTPException(502, "Couldn't reach Open Library. Try again in a moment.") from err
-        _edition_cache[cache_key] = (time.monotonic(), entries)
+        _cache_editions(cache_key, entries)
 
     covers, seen = [], set()
     for edition in entries:

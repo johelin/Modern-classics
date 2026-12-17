@@ -284,3 +284,20 @@ def test_covers_are_cached_and_a_rename_asks_again(client, open_library, request
     client.patch(f"/api/books/{book['id']}", json={"title": "The Odyssey (Fagles)"})
     client.get(url)
     assert len(requested) > calls  # a renamed book is looked up again
+
+
+def test_cover_cache_drops_expired_lists_and_stays_small(client, monkeypatch):
+    import main
+
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(main, "COVER_CACHE_MAX", 3)
+    main._cache_editions(("Old", "A"), [])
+    clock[0] += main.COVER_CACHE_SECONDS
+    main._cache_editions(("B", "A"), [])
+    assert ("Old", "A") not in main._edition_cache  # expired lists are dropped
+    for title in ("C", "D", "E"):
+        main._cache_editions((title, "A"), [])
+    assert len(main._edition_cache) == 3
+    assert ("B", "A") not in main._edition_cache  # the oldest goes first
+    assert ("E", "A") in main._edition_cache
