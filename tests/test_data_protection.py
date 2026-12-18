@@ -179,6 +179,7 @@ def test_without_the_marker_an_empty_database_is_not_refused(moved_shelf):
     assert main.copy_sqlite_into_postgres(EmptyShelf()) == 0
 
 
+@pytest.mark.sqlite_only  # on Postgres a new database plus the marker is refused, by design
 def test_running_the_app_leaves_the_marker_and_backups_alone(tmp_path, monkeypatch):
     data = tmp_path / "data"
     (data / "backups").mkdir(parents=True)
