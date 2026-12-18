@@ -30,7 +30,7 @@ from typing import Literal
 
 import httpx
 import psycopg
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
@@ -209,6 +209,17 @@ CREATE TABLE IF NOT EXISTS seed_skip (
     PRIMARY KEY (title, author, series)
 )
 """
+# Books removed or renamed away, kept so a phone syncing with Shelf learns of
+# the removal instead of the book coming back on the next sync.
+SYNC_DELETIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sync_deletions (
+    title      TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    series     TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (title, author, series)
+)
+"""
 
 
 def _pg_has_shelf(conn) -> bool:
@@ -364,6 +375,7 @@ def init_db() -> None:
         with db() as conn:
             conn.execute(POSTGRES_SCHEMA)
             conn.execute(SEED_SKIP_SCHEMA)
+            conn.execute(SYNC_DELETIONS_SCHEMA)
             copied = copy_sqlite_into_postgres(conn)
             _seed(conn)
         if copied:  # written only once the copy is saved
@@ -382,6 +394,7 @@ def init_db() -> None:
             if column not in columns:
                 conn.execute(f"ALTER TABLE books ADD COLUMN {column} {kind}")
         conn.execute(SEED_SKIP_SCHEMA)
+        conn.execute(SYNC_DELETIONS_SCHEMA)
         _seed(conn)
 
 
@@ -406,6 +419,15 @@ def remember_seed_removed(conn, book: dict) -> None:
     conn.execute(
         "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
         (book["title"], book["author"], book["series"]),
+    )
+
+
+def remember_deleted(conn, book: dict) -> None:
+    """Keep a deletion record so syncing phones remove the book too."""
+    conn.execute(
+        "INSERT INTO sync_deletions (title, author, series, deleted_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (title, author, series) DO UPDATE SET deleted_at = excluded.deleted_at",
+        (book["title"], book["author"], book["series"], now()),
     )
 
 
@@ -593,7 +615,7 @@ def _start_guest() -> str:
     guest_id = f"{int(time.time()) + GUEST_HOURS * 3600:010d}-{secrets.token_hex(16)}"
     conn = sqlite3.connect(GUEST_DIR / f"{guest_id}.db")  # empty: no starter books
     try:
-        conn.executescript(SQLITE_SCHEMA + ";" + SEED_SKIP_SCHEMA)
+        conn.executescript(SQLITE_SCHEMA + ";" + SEED_SKIP_SCHEMA + ";" + SYNC_DELETIONS_SCHEMA)
         conn.commit()
     finally:
         conn.close()
@@ -645,7 +667,7 @@ async def sessions(request: Request, call_next):
         and not owner
         and GUEST_DB.get() is None
         and path.startswith("/api/")
-        and path != "/api/session"
+        and path not in ("/api/session", "/api/sync")  # /api/sync checks the bearer token itself
     ):
         return JSONResponse({"detail": "Enter your access code"}, status_code=401)
     try:
@@ -770,6 +792,10 @@ def add_book(book: BookIn) -> dict:
             ).fetchone()["id"]
         except IntegrityError as err:
             raise HTTPException(409, "That book is already on the list") from err
+        conn.execute(
+            "DELETE FROM sync_deletions WHERE title = ? AND author = ? AND series = ?",
+            (book.title.strip(), book.author.strip(), book.series),
+        )
         return get_book(conn, new_id)
 
 
@@ -788,6 +814,8 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
             k in changes and changes[k] != current[k] for k in ("title", "author", "series")
         ):
             remember_seed_removed(conn, current)
+        if any(k in changes and changes[k] != current[k] for k in ("title", "author", "series")):
+            remember_deleted(conn, current)  # the old key is gone for syncing phones
         if changes.get("owned") and not current["owned"]:
             if "acquired_at" not in changes:  # Undo supplies the original date
                 changes["acquired_at"] = now()
@@ -815,7 +843,12 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
             raise HTTPException(
                 409, "Another book already has that title, author and series"
             ) from err
-        return get_book(conn, book_id)
+        updated = get_book(conn, book_id)
+        conn.execute(
+            "DELETE FROM sync_deletions WHERE title = ? AND author = ? AND series = ?",
+            (updated["title"], updated["author"], updated["series"]),
+        )
+        return updated
 
 
 @app.delete("/api/books/{book_id}", status_code=204, response_class=Response)
@@ -824,6 +857,7 @@ def delete_book(book_id: int):
         book = get_book(conn, book_id)
         if not book["custom"]:
             remember_seed_removed(conn, book)
+        remember_deleted(conn, book)
         conn.execute("DELETE FROM books WHERE id = ?", (book_id,))
 
 
@@ -1176,6 +1210,226 @@ def import_books(body: list[ImportItem] | ImportBundle) -> dict:
                 k,
             )
     return {"imported": imported}
+
+
+# ---------------------------------------------------------------- sync
+#
+# The iPhone app keeps its own shelf and syncs with this one. Books are matched
+# by (title, author, series). The most recent change wins. A removed book is
+# kept in sync_deletions so it does not come back. Nothing is ever deleted
+# without a deletion record, and an empty push changes nothing.
+
+SYNC_BACKUP_ABOVE = 50  # back the shelf up first when a push has more entries than this
+SYNC_FIELDS = (
+    "title", "author", "series", "year", "owned", "wishlist", "read_state", "rating", "notes",
+    "language", "pages", "cover_choice", "cover_url", "acquired_at", "custom", "updated_at",
+)  # fmt: skip
+
+
+def require_owner_token(request: Request) -> None:
+    if GUEST_DB.get() is not None:
+        raise HTTPException(403, "Guests cannot sync")
+    if not OWNER_TOKEN:
+        raise HTTPException(503, "Sync is off: set SHELF_OWNER_TOKEN to turn it on")
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(
+        token.strip().encode(), OWNER_TOKEN.encode()
+    ):
+        raise HTTPException(401, "Missing or wrong token", headers={"WWW-Authenticate": "Bearer"})
+
+
+def _moment(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _check_moment(value):
+    try:
+        _moment(value)
+    except ValueError as err:
+        raise ValueError("must be an ISO date and time") from err
+    return value
+
+
+class SyncBook(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    author: str = Field(min_length=1, max_length=200)
+    series: Series
+    year: int | None = None
+    owned: bool = False
+    wishlist: bool = False
+    read_state: ReadState = "unread"
+    rating: float = Field(default=0, ge=0, le=5, multiple_of=0.25)
+    notes: str = Field(default="", max_length=10_000)
+    language: Language | None = None
+    pages: int | None = Field(default=None, gt=0, le=100_000)
+    cover_choice: int | None = Field(default=None, gt=0)
+    acquired_at: str | None = Field(default=None, max_length=64)
+    updated_at: str = Field(max_length=64)  # when the phone last changed this book
+
+    _strip_text = field_validator("title", "author", mode="before")(_strip)
+    _check_year = field_validator("year")(_check_year)
+    _check_updated = field_validator("updated_at")(_check_moment)
+
+    @field_validator("acquired_at")
+    @classmethod
+    def _check_acquired_at(cls, value):
+        return value if value is None else _check_moment(value)
+
+
+class SyncDeletion(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    author: str = Field(min_length=1, max_length=200)
+    series: Series
+    deleted_at: str = Field(max_length=64)
+
+    _strip_text = field_validator("title", "author", mode="before")(_strip)
+    _check_deleted = field_validator("deleted_at")(_check_moment)
+
+
+class SyncPush(BaseModel):
+    books: list[SyncBook] = Field(default_factory=list, max_length=20_000)
+    deletions: list[SyncDeletion] = Field(default_factory=list, max_length=20_000)
+
+
+def _untouched_starter(book: dict, seed: dict) -> bool:
+    return (
+        not book["custom"]
+        and seed.get((book["title"], book["author"], book["series"]), object()) == book["year"]
+        and not (book["owned"] or book["wishlist"] or book["rating"] or book["notes"])
+        and book["read_state"] == "unread"
+        and book["language"] is None
+        and book["pages"] is None
+        and book["cover_choice"] is None
+        and book["acquired_at"] is None
+    )
+
+
+@app.get("/api/sync", dependencies=[Depends(require_owner_token)])
+def sync_pull(since: str | None = Query(default=None, max_length=64)) -> dict:
+    """Books and deletions changed after `since`, plus the server time to send next time."""
+    if since:
+        try:
+            _moment(since)
+        except ValueError as err:
+            raise HTTPException(422, "since must be an ISO date and time") from err
+    server_time = now()
+    with db() as conn:
+        # Unchanged starter books have no updated_at: the phone has the same list.
+        books = [
+            {k: v for k, v in row_to_dict(r).items() if k in SYNC_FIELDS}
+            for r in conn.execute(
+                f"SELECT * FROM books WHERE updated_at IS NOT NULL ORDER BY {BY_AUTHOR_TITLE}"
+            ).fetchall()
+        ]
+        deletions = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT title, author, series, deleted_at FROM sync_deletions "
+                "ORDER BY deleted_at, title"
+            ).fetchall()
+        ]
+    if since:
+        cut = _moment(since)
+        books = [b for b in books if _moment(b["updated_at"]) > cut]
+        deletions = [d for d in deletions if _moment(d["deleted_at"]) > cut]
+    else:  # a first sync: the phone has the starter list already, so skip untouched ones
+        seed = {(t, a, sr): y for t, a, sr, y in SEED_BOOKS}
+        books = [b for b in books if not _untouched_starter(b, seed)]
+    return {"server_time": server_time, "books": books, "deletions": deletions}
+
+
+@app.post("/api/sync", dependencies=[Depends(require_owner_token)])
+def sync_push(body: SyncPush) -> dict:
+    """Apply the phone's changes: newest change wins, deletions only with a record."""
+    server_time = now()
+    if not body.books and not body.deletions:
+        return {"server_time": server_time, "applied": 0, "deleted": 0, "skipped": 0}
+    if len(body.books) + len(body.deletions) > SYNC_BACKUP_ABOVE:
+        backup_db("before-sync")  # a way back before a large push
+    applied = deleted = skipped = 0
+    with db() as conn:
+        for it in body.books:
+            key = (it.title, it.author, it.series)
+            row = conn.execute(
+                "SELECT updated_at FROM books WHERE title = ? AND author = ? AND series = ?", key
+            ).fetchone()
+            stamp = _moment(it.updated_at)
+            if row is not None:
+                if row["updated_at"] and _moment(row["updated_at"]) >= stamp:
+                    skipped += 1  # the server's copy is newer
+                    continue
+            else:
+                gone = conn.execute(
+                    "SELECT deleted_at FROM sync_deletions "
+                    "WHERE title = ? AND author = ? AND series = ?",
+                    key,
+                ).fetchone()
+                if gone and _moment(gone["deleted_at"]) >= stamp:
+                    skipped += 1  # removed here after the phone's change
+                    continue
+                conn.execute(
+                    "INSERT INTO books (title, author, series, custom) VALUES (?, ?, ?, 1) "
+                    "ON CONFLICT (title, author, series) DO NOTHING",
+                    key,
+                )
+                conn.execute(
+                    "DELETE FROM sync_deletions WHERE title = ? AND author = ? AND series = ?", key
+                )
+            conn.execute(
+                "UPDATE books SET year = COALESCE(?, year), owned = ?, wishlist = ?, "
+                "read_state = ?, rating = ?, notes = ?, language = ?, "
+                "pages = COALESCE(?, pages), acquired_at = ?, updated_at = ? "
+                "WHERE title = ? AND author = ? AND series = ?",
+                (
+                    it.year,
+                    it.owned,
+                    it.wishlist,
+                    it.read_state,
+                    it.rating,
+                    it.notes,
+                    it.language,
+                    it.pages,
+                    it.acquired_at,
+                    server_time,
+                    *key,
+                ),
+            )
+            if it.cover_choice:
+                conn.execute(
+                    "UPDATE books SET cover_url = ?, cover_checked = 1, cover_choice = ? "
+                    "WHERE title = ? AND author = ? AND series = ?",
+                    (cover_url(it.cover_choice), it.cover_choice, *key),
+                )
+            applied += 1
+        for d in body.deletions:
+            key = (d.title, d.author, d.series)
+            row = conn.execute(
+                "SELECT custom, updated_at FROM books WHERE title = ? AND author = ? "
+                "AND series = ?",
+                key,
+            ).fetchone()
+            when = _moment(d.deleted_at)
+            if row is not None:
+                if row["updated_at"] and _moment(row["updated_at"]) > when:
+                    skipped += 1  # changed here after the phone removed it: the change wins
+                    continue
+                if not row["custom"]:
+                    conn.execute(
+                        "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?) "
+                        "ON CONFLICT DO NOTHING",
+                        key,
+                    )
+                conn.execute("DELETE FROM books WHERE title = ? AND author = ? AND series = ?", key)
+                deleted += 1
+            conn.execute(
+                "INSERT INTO sync_deletions (title, author, series, deleted_at) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (title, author, series) "
+                "DO UPDATE SET deleted_at = excluded.deleted_at",
+                (*key, server_time),
+            )
+    return {"server_time": server_time, "applied": applied, "deleted": deleted, "skipped": skipped}
 
 
 # ---------------------------------------------------------------- goodreads
