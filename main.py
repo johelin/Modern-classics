@@ -494,6 +494,19 @@ class ImportItem(BaseModel):
         return value
 
 
+class SeedKey(BaseModel):
+    title: str = Field(max_length=300)
+    author: str = Field(max_length=200)
+    series: Series
+
+
+class ImportBundle(BaseModel):
+    """The backup file: the books plus the starter books the user removed or renamed."""
+
+    books: list[ImportItem]
+    removed_seeds: list[SeedKey] = Field(default_factory=list, max_length=10_000)
+
+
 # ------------------------------------------------------------------ guests
 #
 # A friend with an access code gets a private, empty shelf in its own SQLite
@@ -1088,16 +1101,23 @@ def export_books() -> dict:
             and seed.get((r["title"], r["author"], r["series"]), object()) != r["year"]
         ]
         rows = [*rows, *edited]
+        skipped = conn.execute("SELECT title, author, series FROM seed_skip").fetchall()
     return {
         "exported_at": now(),
         "books": [
             {**dict(r), "owned": bool(r["owned"]), "wishlist": bool(r["wishlist"])} for r in rows
         ],
+        "removed_seeds": sorted(
+            ({"title": r["title"], "author": r["author"], "series": r["series"]} for r in skipped),
+            key=lambda k: (k["series"], k["author"], k["title"]),
+        ),
     }
 
 
 @app.post("/api/import")
-def import_books(items: list[ImportItem]) -> dict:
+def import_books(body: list[ImportItem] | ImportBundle) -> dict:
+    """Restore a backup: either the plain list of books or the full export object."""
+    items, removed = (body, []) if isinstance(body, list) else (body.books, body.removed_seeds)
     backup_db("before-import")  # an import overwrites state, so keep a way back
     imported = 0
     with db() as conn:
@@ -1136,6 +1156,25 @@ def import_books(items: list[ImportItem]) -> dict:
                     (cover_url(it.cover_choice), it.cover_choice, it.title, it.author, it.series),
                 )
             imported += 1
+        # Starter books the backup says were removed or renamed stay gone. Only a
+        # starter row nobody touched is deleted; anything with user data is kept.
+        restored = {(it.title, it.author, it.series) for it in items}
+        for key in removed:
+            k = (key.title, key.author, key.series)
+            conn.execute(
+                "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?) "
+                "ON CONFLICT DO NOTHING",
+                k,
+            )
+            if k in restored:
+                continue
+            conn.execute(
+                "DELETE FROM books WHERE title = ? AND author = ? AND series = ? "
+                "AND custom = 0 AND owned = 0 AND wishlist = 0 AND rating = 0 "
+                "AND read_state = 'unread' AND notes = '' AND language IS NULL "
+                "AND pages IS NULL AND cover_choice IS NULL",
+                k,
+            )
     return {"imported": imported}
 
 
