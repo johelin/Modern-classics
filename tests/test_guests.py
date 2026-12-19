@@ -114,3 +114,16 @@ def test_owner_token_locks_the_shelf(tmp_path, monkeypatch):
         assert guest.get("/api/books").json() == []
     monkeypatch.delenv("SHELF_OWNER_TOKEN")
     importlib.reload(main)
+
+
+def test_guest_imports_never_touch_owner_backups(app, owner):
+    for _ in range(3):
+        assert owner.post("/api/import", json=[]).status_code == 200
+        time.sleep(1.1)
+    before = sorted(p.name for p in app.BACKUP_DIR.glob("shelf-*-before-import.db"))
+    assert len(before) == 3
+    guest = guest_client(app, app.create_guest_code())
+    for _ in range(16):
+        assert guest.post("/api/import", json=[]).status_code == 200
+    after = sorted(p.name for p in app.BACKUP_DIR.glob("shelf-*-before-import.db"))
+    assert after == before

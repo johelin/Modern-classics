@@ -264,6 +264,8 @@ def backup_db(kind: str = "daily") -> Path | None:
     KEEP_BACKUPS of each kind are kept. With Postgres the copy is a SQLite
     file too, so any backup can be opened, or restored, as data/shelf.db.
     """
+    if GUEST_DB.get() is not None:
+        return None  # a guest's request must never copy or prune the owner's backups
     if not POSTGRES and not DB_PATH.exists():
         return None
     stamp = datetime.now(UTC)
