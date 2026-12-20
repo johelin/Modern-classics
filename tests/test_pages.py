@@ -175,3 +175,17 @@ def test_sort_by_pages_option_exists_and_nulls_last():
     js = (root / "app.js").read_text()
     assert "pages: (a, b)" in js
     assert "b.pages == null" in js
+
+
+def test_saving_other_edits_keeps_the_page_lookup_alive(client, open_library):
+    book = first_book(client)
+    assert book["pages"] is None and book["pages_checked"] is False
+    r = client.patch(f"/api/books/{book['id']}", json={"year": 1900, "pages": None}).json()
+    assert r["year"] == 1900 and r["pages"] is None and r["pages_checked"] is False
+
+
+def test_edit_form_resend_of_same_pages_is_not_a_hand_edit(client, open_library):
+    book = first_book(client)
+    client.patch(f"/api/books/{book['id']}", json={"pages": 111})
+    r = client.patch(f"/api/books/{book['id']}", json={"year": 1901, "pages": 111}).json()
+    assert r["pages"] == 111 and r["pages_checked"] is True

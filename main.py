@@ -810,6 +810,9 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
         raise HTTPException(422, f"Fields cannot be null: {', '.join(nulls)}")
     with db() as conn:
         current = get_book(conn, book_id)
+        # Edit details always sends pages; an unchanged value is not a hand edit.
+        if "pages" in changes and changes["pages"] == current["pages"]:
+            del changes["pages"]
         if not changes:
             return current
         if not current["custom"] and any(
