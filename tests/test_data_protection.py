@@ -115,7 +115,9 @@ def test_only_known_files_are_unlinked_by_the_app():
 
 def test_the_app_deletes_rows_only_from_books_and_the_sync_log():
     tables = set(re.findall(r"DELETE FROM (\w+)", MAIN_PY))
-    assert "books" in tables and tables <= {"books", "sync_deletions"}
+    # seed_skip (the removed-starter list) only loses an entry when a book is
+    # renamed back to its starter key; it never holds user data.
+    assert "books" in tables and tables <= {"books", "sync_deletions", "seed_skip"}
 
 
 def test_the_marker_is_only_checked_and_written_never_removed():

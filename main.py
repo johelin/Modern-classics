@@ -849,6 +849,13 @@ def update_book(book_id: int, patch: BookPatch) -> dict:
                 409, "Another book already has that title, author and series"
             ) from err
         updated = get_book(conn, book_id)
+        if not updated["custom"]:
+            # Renamed back to a starter key: it is on the shelf again, so it is no
+            # longer a removed starter (only the skip entry goes, never a book).
+            conn.execute(
+                "DELETE FROM seed_skip WHERE title = ? AND author = ? AND series = ?",
+                (updated["title"], updated["author"], updated["series"]),
+            )
         conn.execute(
             "DELETE FROM sync_deletions WHERE title = ? AND author = ? AND series = ?",
             (updated["title"], updated["author"], updated["series"]),
