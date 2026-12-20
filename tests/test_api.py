@@ -636,3 +636,24 @@ def test_plain_list_import_still_works_and_keeps_touched_starters(client):
     # An owned starter holds user data, so it is not deleted.
     assert book["title"] in [b["title"] for b in client.get("/api/books").json()]
     assert client.post("/api/import", json=[]).json() == {"imported": 0}
+
+
+def test_renaming_a_starter_back_takes_it_off_the_removed_list(client, tmp_path, monkeypatch):
+    book = first_book(client)
+    original = book["title"]
+    client.patch(f"/api/books/{book['id']}", json={"title": "Zzz"})
+    away = client.get("/api/export").json()["removed_seeds"]
+    assert original in [k["title"] for k in away]
+    client.patch(f"/api/books/{book['id']}", json={"title": original})
+    backup = client.get("/api/export").json()
+    assert original not in [k["title"] for k in backup["removed_seeds"]]
+
+    monkeypatch.setenv("SHELF_DB", str(tmp_path / "fresh" / "shelf.db"))
+    import main
+
+    importlib.reload(main)
+    with TestClient(main.app) as fresh:
+        assert fresh.post("/api/import", json=backup).status_code == 200
+        titles = [b["title"] for b in fresh.get("/api/books").json()]
+    assert original in titles
+    assert len(titles) == len(SEED_BOOKS)
