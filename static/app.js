@@ -869,7 +869,7 @@ $("#import-file").addEventListener("change", async e => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    const res = await api("/api/import", { method: "POST", body: data.books ?? data });
+    const res = await api("/api/import", { method: "POST", body: data });
     state.books = await api("/api/books");
     render();
     toast(`Imported ${res.imported} books`);

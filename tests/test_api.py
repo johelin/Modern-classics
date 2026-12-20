@@ -603,3 +603,36 @@ def test_import_rejects_long_notes_and_junk_acquired_at(client):
     assert len(client.get("/api/books").json()) == before
     ok = {**base, "notes": "x" * 10_000, "acquired_at": "2026-01-02T03:04:05+00:00"}
     assert client.post("/api/import", json=[ok]).status_code == 200
+
+
+def test_backup_restores_removed_and_renamed_starter_books(client, tmp_path, monkeypatch):
+    books = client.get("/api/books").json()
+    gone, renamed = books[0], books[1]
+    client.delete(f"/api/books/{gone['id']}")
+    client.patch(f"/api/books/{renamed['id']}", json={"title": "Renamed Starter"})
+    backup = client.get("/api/export").json()
+    assert len(backup["removed_seeds"]) == 2
+
+    # Restore into a fresh shelf (new database file).
+    monkeypatch.setenv("SHELF_DB", str(tmp_path / "fresh" / "shelf.db"))
+    import main
+
+    importlib.reload(main)
+    with TestClient(main.app) as fresh:
+        assert fresh.post("/api/import", json=backup).status_code == 200
+        titles = [b["title"] for b in fresh.get("/api/books").json()]
+    assert gone["title"] not in titles
+    assert renamed["title"] not in titles
+    assert titles.count("Renamed Starter") == 1
+    assert len(titles) == len(SEED_BOOKS) - 1
+
+
+def test_plain_list_import_still_works_and_keeps_touched_starters(client):
+    book = first_book(client)
+    client.patch(f"/api/books/{book['id']}", json={"owned": True})
+    key = {k: book[k] for k in ("title", "author", "series")}
+    body = {"books": [], "removed_seeds": [key]}
+    assert client.post("/api/import", json=body).status_code == 200
+    # An owned starter holds user data, so it is not deleted.
+    assert book["title"] in [b["title"] for b in client.get("/api/books").json()]
+    assert client.post("/api/import", json=[]).json() == {"imported": 0}
