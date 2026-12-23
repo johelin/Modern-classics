@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS books (
     cover_choice  INTEGER,
     acquired_at   TEXT,
     updated_at    TEXT,
+    synced_at     TEXT,
     UNIQUE (title, author, series)
 )
 """
@@ -378,6 +379,7 @@ def init_db() -> None:
             conn.execute(POSTGRES_SCHEMA)
             conn.execute(SEED_SKIP_SCHEMA)
             conn.execute(SYNC_DELETIONS_SCHEMA)
+            conn.execute("ALTER TABLE books ADD COLUMN IF NOT EXISTS synced_at TEXT")
             copied = copy_sqlite_into_postgres(conn)
             _seed(conn)
         if copied:  # written only once the copy is saved
@@ -392,6 +394,7 @@ def init_db() -> None:
             ("pages", "INTEGER"),
             ("pages_checked", "INTEGER NOT NULL DEFAULT 0"),
             ("cover_choice", "INTEGER"),
+            ("synced_at", "TEXT"),  # server time a phone's change arrived, for sync pulls
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE books ADD COLUMN {column} {kind}")
@@ -1330,7 +1333,7 @@ def sync_pull(since: str | None = Query(default=None, max_length=64)) -> dict:
     with db() as conn:
         # Unchanged starter books have no updated_at: the phone has the same list.
         books = [
-            {k: v for k, v in row_to_dict(r).items() if k in SYNC_FIELDS}
+            {k: v for k, v in row_to_dict(r).items() if k in SYNC_FIELDS or k == "synced_at"}
             for r in conn.execute(
                 f"SELECT * FROM books WHERE updated_at IS NOT NULL ORDER BY {BY_AUTHOR_TITLE}"
             ).fetchall()
@@ -1344,11 +1347,18 @@ def sync_pull(since: str | None = Query(default=None, max_length=64)) -> dict:
         ]
     if since:
         cut = _moment(since)
-        books = [b for b in books if _moment(b["updated_at"]) > cut]
+        # A pushed book keeps the phone's own updated_at, so also look at when it arrived.
+        books = [
+            b
+            for b in books
+            if _moment(b["updated_at"]) > cut or (b["synced_at"] and _moment(b["synced_at"]) > cut)
+        ]
         deletions = [d for d in deletions if _moment(d["deleted_at"]) > cut]
     else:  # a first sync: the phone has the starter list already, so skip untouched ones
         seed = {(t, a, sr): y for t, a, sr, y in SEED_BOOKS}
         books = [b for b in books if not _untouched_starter(b, seed)]
+    for b in books:
+        b.pop("synced_at", None)
     return {"server_time": server_time, "books": books, "deletions": deletions}
 
 
@@ -1392,7 +1402,7 @@ def sync_push(body: SyncPush) -> dict:
             conn.execute(
                 "UPDATE books SET year = COALESCE(?, year), owned = ?, wishlist = ?, "
                 "read_state = ?, rating = ?, notes = ?, language = ?, "
-                "pages = COALESCE(?, pages), acquired_at = ?, updated_at = ? "
+                "pages = COALESCE(?, pages), acquired_at = ?, updated_at = ?, synced_at = ? "
                 "WHERE title = ? AND author = ? AND series = ?",
                 (
                     it.year,
@@ -1404,6 +1414,7 @@ def sync_push(body: SyncPush) -> dict:
                     it.language,
                     it.pages,
                     it.acquired_at,
+                    it.updated_at,  # the phone's own time, so later edits elsewhere still win
                     server_time,
                     *key,
                 ),
