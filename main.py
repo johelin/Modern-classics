@@ -300,11 +300,11 @@ async def backup_loop() -> None:
 def _seed(conn) -> None:
     """Merge the seed list in: new seed titles appear, existing state is kept."""
     conn.executemany(
-        "INSERT INTO books (title, author, series, year, updated_at) "
-        "SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS ("
+        "INSERT INTO books (title, author, series, year) "
+        "SELECT ?, ?, ?, ? WHERE NOT EXISTS ("
         "SELECT 1 FROM seed_skip WHERE title = ? AND author = ? AND series = ?) "
         "ON CONFLICT (title, author, series) DO NOTHING",
-        [(b[0], b[1], b[2], b[3], now(), b[0], b[1], b[2]) for b in SEED_BOOKS],
+        [(b[0], b[1], b[2], b[3], b[0], b[1], b[2]) for b in SEED_BOOKS],
     )
 
 
