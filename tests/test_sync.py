@@ -240,3 +240,17 @@ def test_bad_input_is_rejected_and_changes_nothing(client):
 def test_owner_cookie_alone_is_not_enough_for_sync(client):
     assert client.get("/api/books").status_code == 200  # signed in
     assert client.get("/api/sync").status_code == 401
+
+
+def test_untouched_starter_books_have_no_change_time(client):
+    assert all(b["updated_at"] is None for b in client.get("/api/books").json())
+    assert pull(client, since="2000-01-01T00:00:00Z")["books"] == []
+
+
+def test_a_phone_edit_of_a_starter_book_is_applied(client):
+    book = seed_book(client)
+    edit = phone_book(book, owned=True, rating=4, updated_at="2020-01-01T10:00:00Z")
+    result = push(client, [edit])
+    assert result["applied"] == 1 and result["skipped"] == 0
+    now_book = client.get("/api/books").json()[0]
+    assert now_book["owned"] is True and now_book["rating"] == 4
