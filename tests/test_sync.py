@@ -240,3 +240,26 @@ def test_bad_input_is_rejected_and_changes_nothing(client):
 def test_owner_cookie_alone_is_not_enough_for_sync(client):
     assert client.get("/api/books").status_code == 200  # signed in
     assert client.get("/api/sync").status_code == 401
+
+
+PHONE_BOOK = {"title": "Two Phones", "author": "A. Writer", "series": "Vintage Classics"}
+
+
+def test_a_later_edit_on_a_second_phone_wins_after_the_first_pushes(client):
+    first = {**PHONE_BOOK, "rating": 3, "updated_at": "2020-01-01T10:00:00Z"}
+    second = {**PHONE_BOOK, "rating": 5, "updated_at": "2020-01-01T11:00:00Z"}
+    assert push(client, [first])["applied"] == 1
+    assert push(client, [second])["applied"] == 1
+    mine = [b for b in client.get("/api/books").json() if b["title"] == "Two Phones"]
+    assert mine[0]["rating"] == 5
+    stale = {**PHONE_BOOK, "rating": 1, "updated_at": "2020-01-01T09:00:00Z"}
+    assert push(client, [stale])["skipped"] == 1
+
+
+def test_a_pushed_book_is_still_pulled_by_other_phones(client):
+    before = stamp(-5)  # just before the push; the phone's own time is years older
+    push(client, [{**PHONE_BOOK, "rating": 4, "updated_at": "2020-01-01T10:00:00Z"}])
+    pulled = pull(client, since=before)
+    mine = [b for b in pulled["books"] if b["title"] == "Two Phones"]
+    assert [b["rating"] for b in mine] == [4]
+    assert all("synced_at" not in b for b in pulled["books"])
