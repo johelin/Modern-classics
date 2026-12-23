@@ -1173,6 +1173,10 @@ def import_books(body: list[ImportItem] | ImportBundle) -> dict:
                 "VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT (title, author, series) DO NOTHING",
                 (it.title, it.author, it.series, it.year, now()),
             )
+            conn.execute(  # the book is back, so a phone must not be told it was removed
+                "DELETE FROM sync_deletions WHERE title = ? AND author = ? AND series = ?",
+                (it.title, it.author, it.series),
+            )
             conn.execute(
                 "UPDATE books SET year = COALESCE(?, year), owned = ?, wishlist = ?, "
                 "read_state = ?, rating = ?, notes = ?, language = ?, pages = COALESCE(?, pages), "

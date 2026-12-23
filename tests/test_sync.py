@@ -240,3 +240,17 @@ def test_bad_input_is_rejected_and_changes_nothing(client):
 def test_owner_cookie_alone_is_not_enough_for_sync(client):
     assert client.get("/api/books").status_code == 200  # signed in
     assert client.get("/api/sync").status_code == 401
+
+
+def test_importing_a_backup_clears_the_deletion_of_a_restored_book(client):
+    made = client.post(
+        "/api/books", json={"title": "Zed", "author": "Y", "series": "Penguin Classics"}
+    )
+    assert made.status_code == 201
+    backup = client.get("/api/export").json()
+    assert client.delete(f"/api/books/{made.json()['id']}").status_code in (200, 204)
+    assert [d["title"] for d in pull(client, "2000-01-01T00:00:00Z")["deletions"]] == ["Zed"]
+    assert client.post("/api/import", json=backup).status_code == 200
+    pulled = pull(client, "2000-01-01T00:00:00Z")
+    assert "Zed" in [b["title"] for b in pulled["books"]]
+    assert pulled["deletions"] == []
