@@ -202,3 +202,31 @@ def test_lost_database_is_not_silently_refilled_with_the_old_shelf(
     finally:
         with psycopg.connect(TEST_URL, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{empty}" WITH (FORCE)')
+
+
+def test_backup_and_the_copy_into_postgres_keep_deletion_records(tmp_path, monkeypatch, database):
+    """BUG-20261223-2: a restored shelf must still know which books were deleted."""
+    data = tmp_path / "data"
+    main = start(monkeypatch, data, None)
+    with TestClient(main.app) as c:
+        victim = c.get("/api/books").json()[0]
+        c.delete(f"/api/books/{victim['id']}")
+    key = (victim["title"], victim["author"], victim["series"])
+    sql = "SELECT title, author, series FROM sync_deletions"
+    KEYS = ("title", "author", "series")
+
+    # The one-time copy from SQLite carries the record into Postgres.
+    main = start(monkeypatch, data, database)
+    with TestClient(main.app), main.db() as conn:
+        assert [tuple(r[k] for k in KEYS) for r in conn.execute(sql).fetchall()] == [key]
+
+    # A backup made from Postgres holds it too, and restoring it keeps it.
+    backup = main.backup_db("test")
+    with sqlite3.connect(backup) as lite:
+        assert lite.execute(sql).fetchall() == [key]
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    (restored / "shelf.db").write_bytes(backup.read_bytes())
+    main = start(monkeypatch, restored, None)
+    with TestClient(main.app), main.db() as conn:
+        assert [tuple(r[k] for k in KEYS) for r in conn.execute(sql).fetchall()] == [key]
