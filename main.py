@@ -233,6 +233,9 @@ def _pg_to_sqlite(dest: Path) -> bool:
             return False
         books = conn.execute(f"SELECT {', '.join(COLUMNS)} FROM books ORDER BY id").fetchall()
         skips = conn.execute("SELECT title, author, series FROM seed_skip").fetchall()
+        deletions = conn.execute(
+            "SELECT title, author, series, deleted_at FROM sync_deletions"
+        ).fetchall()
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".tmp")
     tmp.unlink(missing_ok=True)
@@ -240,6 +243,7 @@ def _pg_to_sqlite(dest: Path) -> bool:
     try:
         target.execute(SQLITE_SCHEMA)
         target.execute(SEED_SKIP_SCHEMA)
+        target.execute(SYNC_DELETIONS_SCHEMA)
         marks = ", ".join("?" * len(COLUMNS))
         target.executemany(
             f"INSERT INTO books ({', '.join(COLUMNS)}) VALUES ({marks})",
@@ -248,6 +252,10 @@ def _pg_to_sqlite(dest: Path) -> bool:
         target.executemany(
             "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?)",
             [(s["title"], s["author"], s["series"]) for s in skips],
+        )
+        target.executemany(
+            "INSERT INTO sync_deletions (title, author, series, deleted_at) VALUES (?, ?, ?, ?)",
+            [(d["title"], d["author"], d["series"], d["deleted_at"]) for d in deletions],
         )
         target.commit()
     finally:
@@ -340,6 +348,13 @@ def copy_sqlite_into_postgres(conn) -> int:
             if "seed_skip" in tables
             else []
         )
+        deletions = (  # older shelves have no deletion records
+            source.execute(
+                "SELECT title, author, series, deleted_at FROM sync_deletions"
+            ).fetchall()
+            if "sync_deletions" in tables
+            else []
+        )
     finally:
         source.close()
     conn.executemany(
@@ -349,6 +364,11 @@ def copy_sqlite_into_postgres(conn) -> int:
     conn.executemany(
         "INSERT INTO seed_skip (title, author, series) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
         [tuple(s) for s in skips],
+    )
+    conn.executemany(
+        "INSERT INTO sync_deletions (title, author, series, deleted_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT DO NOTHING",
+        [tuple(d) for d in deletions],
     )
     # New books must get ids after the copied ones.
     conn.execute(
