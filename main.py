@@ -925,8 +925,8 @@ async def lookup_cover(book_id: int) -> dict:
             "cover_checked = 1, "
             "pages = COALESCE(pages, ?), "  # never overwrite a typed value
             "pages_checked = CASE WHEN ? IS NULL THEN pages_checked ELSE 1 END "
-            "WHERE id = ?",
-            (cover_url, pages, pages, book_id),
+            "WHERE id = ? AND title = ? AND author = ?",  # discard if renamed meanwhile
+            (cover_url, pages, pages, book_id, book["title"], book["author"]),
         )
         return get_book(conn, book_id)
 
@@ -972,8 +972,9 @@ async def lookup_pages(book_id: int) -> dict:
 
     with db() as conn:
         conn.execute(
-            "UPDATE books SET pages = COALESCE(pages, ?), pages_checked = 1 WHERE id = ?",
-            (pages, book_id),
+            "UPDATE books SET pages = COALESCE(pages, ?), pages_checked = 1 "
+            "WHERE id = ? AND title = ? AND author = ?",  # discard if renamed meanwhile
+            (pages, book_id, book["title"], book["author"]),
         )
         return get_book(conn, book_id)
 

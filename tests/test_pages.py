@@ -189,3 +189,38 @@ def test_edit_form_resend_of_same_pages_is_not_a_hand_edit(client, open_library)
     client.patch(f"/api/books/{book['id']}", json={"pages": 111})
     r = client.patch(f"/api/books/{book['id']}", json={"year": 1901, "pages": 111}).json()
     assert r["pages"] == 111 and r["pages_checked"] is True
+
+
+def test_rename_during_lookup_discards_result(client, monkeypatch):
+    """A cover/page lookup that finishes after a rename must not land on the renamed book."""
+    import main
+
+    book = next(b for b in client.get("/api/books").json() if b["title"] == "Manon Lescaut")
+    path = f"/api/books/{book['id']}"
+
+    class RenamingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            # The user renames the book while Open Library is being asked.
+            with main.db() as conn:
+                conn.execute("UPDATE books SET title = 'Renamed' WHERE id = ?", (book["id"],))
+            doc = {"key": "/works/1", "number_of_pages_median": 321, "cover_i": 111}
+            return FakeResponse({"docs": [doc]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", RenamingClient)
+    cover = client.post(f"{path}/cover").json()
+    assert cover["cover_url"] is None and not cover["cover_checked"]
+    assert cover["pages"] is None and not cover["pages_checked"]
+
+    with main.db() as conn:
+        conn.execute("UPDATE books SET title = 'Manon Lescaut' WHERE id = ?", (book["id"],))
+    pages = client.post(f"{path}/pages").json()
+    assert pages["pages"] is None and not pages["pages_checked"]
